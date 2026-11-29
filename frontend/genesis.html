@@ -280,7 +280,7 @@
                 Genesis Durable Control-Plane Architecture
               </h2>
               <p style="font-size:13px;color:var(--text-secondary);margin-top:4px;max-width:860px;line-height:1.55" id="genesisOverviewBanner">
-                Nexus owns the durable case workflow (`case_id`), Atlas builds the source-linked evidence dossier, Aegis governs preflight and permission boundaries, Genesis writes the versioned specification and invokes the isolated Bounded Coding Worker (Steps 0–3), Forge runs paired 6-suite evaluations on the frozen artifact hash, and Human release approval gates every canary deployment with tested Chronicle rollback.
+                Nexus owns the durable case workflow (`case_id`), Atlas supplies a source-linked evidence dossier, Aegis governs preflight and permission boundaries, Genesis writes the versioned specification and invokes the isolated coding worker, Forge checks the frozen artifact and isolated tests, and a human approves staged repository materialization.
               </p>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
@@ -310,7 +310,7 @@
             </div>
             <div class="genesis-role-pill">
               <strong>5. Forge Evaluates (Evaluation Lab)</strong>
-              Runs paired 6-suite checks (baseline, validation, hidden holdout, integration, safety, regression) on frozen artifact hashes.
+              Checks the exact frozen artifact, static safety, isolated candidate tests, and independently supplied acceptance tests.
             </div>
             <div class="genesis-role-pill">
               <strong>6. Chronicle Remembers (Durable Memory)</strong>
@@ -351,7 +351,7 @@
           <div class="kpi-card">
             <div class="kpi-label">Forge &amp; Aegis Cleared</div>
             <div class="kpi-value" id="kpi_forge_aegis_cleared">—</div>
-            <div class="kpi-delta pos" id="kpid_forge_aegis_cleared">6-suite + boundary audit</div>
+            <div class="kpi-delta pos" id="kpid_forge_aegis_cleared">Artifact review + boundary audit</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Deployed Agents &amp; Tools</div>
@@ -445,24 +445,19 @@
               <textarea id="caseProblemInput" class="genesis-textarea" rows="2">Detect cross-session liquidity vacuums and spread widening spikes so Nexus and Oracle receive typed liquidity-risk evidence before entering intraday trades, without granting direct order execution authority.</textarea>
             </div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-              <div id="genesisActionBanner" style="font-size:12.5px;color:var(--text-secondary);font-weight:600">
-                Ready to open a durable capability case. All generated artifacts are isolated and require independent Forge &amp; Aegis review before human approval.
-              </div>
-              <button id="btnGenesisOpenCase" type="button" onclick="openNewGenesisCase()" style="padding:10px 20px;border-radius:9px;border:none;background:var(--agent-color);color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;box-shadow:var(--shadow-sm)">
-                ▶ Open Capability Case &amp; Run Stages 1–6
-              </button>
+            <div class="genesis-field" style="margin-bottom:14px">
+              <label for="caseAcceptanceTests">Independent acceptance tests (JSON object)</label>
+              <textarea id="caseAcceptanceTests" class="genesis-textarea" rows="5" placeholder='{"testing/acceptance_test_contract.py":"def test_candidate_contract():\n    assert True\n"}'></textarea>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:5px">You may open a case without them, but must supply at least one before running synthesis. They are kept out of the synthesis prompt and run in the isolated sandbox.</div>
             </div>
-          </div>
-        </div>
 
         <!-- 4. Active Capability Cases & 8-Stage Durable Workflow Inspector -->
         <div class="card" style="margin-bottom:18px">
           <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
             <div>
-              <span class="card-title">Durable Capability Cases — 8-Stage Pipeline, Forge 6-Suite Review &amp; Human Canary Release Gate</span>
+              <span class="card-title">Durable Capability Cases — Evidence, Isolated Build, Independent Review &amp; Human Release Gate</span>
               <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
-                Approve exact frozen <code>artifact_hash</code> values for staged canary deployment, inspect synthesized Python files, or trigger tested rollback to prior snapshots.
+                Review real Atlas/Aegis/Forge outputs, approve only the exact frozen <code>artifact_hash</code>, or retire a generated registration. Automatic canary execution is not implemented.
               </div>
             </div>
             <button class="btn btn-ghost btn-sm" onclick="loadDashboard()"><span data-icon="ui:refresh" class="icon-sm"></span></button>
@@ -632,6 +627,20 @@
   async function openNewGenesisCase() {
     const btn = document.getElementById('btnGenesisOpenCase');
     const banner = document.getElementById('genesisActionBanner');
+    let acceptanceTests = {};
+    const acceptanceText = document.getElementById('caseAcceptanceTests').value.trim();
+    if (acceptanceText) {
+      try {
+        acceptanceTests = JSON.parse(acceptanceText);
+        if (!acceptanceTests || Array.isArray(acceptanceTests) || typeof acceptanceTests !== 'object') {
+          throw new Error('Expected a JSON object mapping testing/acceptance_test_*.py paths to Python source.');
+        }
+      } catch (e) {
+        banner.style.color = '#dc2626';
+        banner.textContent = 'Acceptance tests must be valid JSON: ' + (e.message || e);
+        return;
+      }
+    }
     const payload = {
       title: document.getElementById('caseTitleInput').value.trim(),
       domain: document.getElementById('caseDomainInput').value.trim(),
@@ -640,7 +649,8 @@
       preferred_decision: document.getElementById('caseDecisionSelect').value,
       worker_step: Number(document.getElementById('caseWorkerStepSelect').value),
       problem_statement: document.getElementById('caseProblemInput').value.trim(),
-      auto_advance_to_review: true,
+      acceptance_test_files: acceptanceTests,
+      auto_advance_to_review: false,
     };
 
     if (!payload.title || !payload.domain) {
@@ -651,12 +661,14 @@
 
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '⏳ Running Stages 1–6 (Sandbox + Forge & Aegis)…';
+      btn.textContent = '⏳ Opening capability case…';
     }
     try {
+      const controlToken = getGenesisControlToken();
+      if (!controlToken) throw new Error('Genesis control token is required for changes.');
       const r = await fetch(API_BASE + '/api/genesis/cases/open', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Genesis-Control-Token': controlToken },
         body: JSON.stringify(payload),
       });
       const d = await r.json();
@@ -670,19 +682,32 @@
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = '▶ Open Capability Case & Run Stages 1–6';
+        btn.textContent = '▶ Open Capability Case';
       }
     }
   }
 
   async function advanceGenesisCase(caseId, workerStep) {
     const banner = document.getElementById('genesisActionBanner');
-    banner.textContent = 'Advancing case ' + caseId + ' through Bounded Coding Worker Step ' + workerStep + ' & Independent Reviews…';
+    banner.textContent = 'Advancing case ' + caseId + ' through its available review gates…';
     try {
+      const acceptanceText = document.getElementById('caseAcceptanceTests').value.trim();
+      let acceptanceTests = {};
+      if (acceptanceText) {
+        acceptanceTests = JSON.parse(acceptanceText);
+        if (!acceptanceTests || Array.isArray(acceptanceTests) || typeof acceptanceTests !== 'object') {
+          throw new Error('Expected a JSON object mapping testing/acceptance_test_*.py paths to Python source.');
+        }
+      }
+      if (!Object.keys(acceptanceTests).length) {
+        throw new Error('Add at least one independent acceptance test before running synthesis.');
+      }
+      const controlToken = getGenesisControlToken();
+      if (!controlToken) throw new Error('Genesis control token is required for changes.');
       const r = await fetch(API_BASE + '/api/genesis/cases/' + encodeURIComponent(caseId) + '/advance', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target_stage: 'INDEPENDENT_REVIEWS', worker_step: workerStep }),
+        headers: { 'Content-Type': 'application/json', 'X-Genesis-Control-Token': controlToken },
+        body: JSON.stringify({ target_stage: 'INDEPENDENT_REVIEWS', worker_step: workerStep, acceptance_test_files: acceptanceTests }),
       });
       const d = await r.json();
       banner.textContent = d.human_summary || d.message || ('Updated case ' + caseId);
@@ -692,14 +717,20 @@
     }
   }
 
-  async function approveGenesisRelease(caseId) {
+  async function approveGenesisRelease(caseId, artifactHash, reconcileOnly) {
     const banner = document.getElementById('genesisActionBanner');
-    banner.textContent = 'Approving frozen artifact hash for staged canary release on ' + caseId + '…';
+    const prompt = reconcileOnly
+      ? 'The reviewed artifact is already materialized. Retry only the Chronicle outcome record for this exact artifact?\n\n'
+      : 'Approve and materialize exactly this candidate artifact?\n\n';
+    if (!artifactHash || !window.confirm(prompt + artifactHash)) return;
+    banner.textContent = 'Submitting release approval for ' + caseId + '…';
     try {
+      const controlToken = getGenesisControlToken();
+      if (!controlToken) throw new Error('Genesis control token is required for changes.');
       const r = await fetch(API_BASE + '/api/genesis/cases/' + encodeURIComponent(caseId) + '/approve', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ human_approver: 'operator', release_scope: 'staged_canary', human_confirm: true }),
+        headers: { 'Content-Type': 'application/json', 'X-Genesis-Control-Token': controlToken },
+        body: JSON.stringify({ human_approver: 'operator', release_scope: 'staged_repository', human_confirm: true, approved_artifact_hash: artifactHash }),
       });
       const d = await r.json();
       banner.style.color = 'var(--agent-color)';
@@ -711,14 +742,20 @@
     }
   }
 
-  async function rollbackGenesisCase(caseId) {
+  async function rollbackGenesisCase(caseId, reconcileOnly) {
     const banner = document.getElementById('genesisActionBanner');
-    banner.textContent = 'Executing tested canary rollback for ' + caseId + '…';
+    const prompt = reconcileOnly
+      ? 'The rollback may already have changed files. Retry only the Chronicle outcome record for case ' + caseId + '?'
+      : 'Roll back or retire the generated agent for case ' + caseId + '?';
+    if (!window.confirm(prompt)) return;
+    banner.textContent = 'Submitting rollback request for ' + caseId + '…';
     try {
+      const controlToken = getGenesisControlToken();
+      if (!controlToken) throw new Error('Genesis control token is required for changes.');
       const r = await fetch(API_BASE + '/api/genesis/cases/' + encodeURIComponent(caseId) + '/rollback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Operator triggered canary rollback from Genesis Control-Plane console' }),
+        headers: { 'Content-Type': 'application/json', 'X-Genesis-Control-Token': controlToken },
+        body: JSON.stringify({ reason: 'Operator requested rollback from Genesis Control-Plane console' }),
       });
       const d = await r.json();
       banner.style.color = '#d97706';
@@ -728,6 +765,15 @@
       banner.style.color = '#dc2626';
       banner.textContent = 'Could not roll back case: ' + (e.message || e);
     }
+  }
+
+  function getGenesisControlToken() {
+    let token = sessionStorage.getItem('genesisControlToken') || '';
+    if (!token) {
+      token = (window.prompt('Enter the Genesis control token configured in the server environment:') || '').trim();
+      if (token) sessionStorage.setItem('genesisControlToken', token);
+    }
+    return token;
   }
 
   function renderCaseCard(c) {
@@ -753,7 +799,7 @@
       return '<div class="' + cls + '" title="' + escHtml(lbl) + '">' + escHtml(lbl) + '</div>';
     }).join('');
 
-    // Forge 6-suite grid
+    // Show only the evaluation gates Forge actually ran.
     let suitesHtml = '';
     if (forge.suites) {
       const boxes = Object.entries(forge.suites).map(([k, v]) => {
@@ -771,20 +817,35 @@
 
     // Action buttons depending on lifecycle state
     let actionsHtml = '';
-    if (status === 'awaiting_approval') {
+    if (status === 'open' || status === 'under_review') {
       actionsHtml =
-        '<button type="button" onclick="approveGenesisRelease(\'' + escHtml(c.case_id) + '\')" style="padding:8px 16px;border-radius:8px;border:none;background:#059669;color:#ffffff;font-size:12.5px;font-weight:800;cursor:pointer">' +
-          '✓ Human Release Owner: Approve Artifact ' + escHtml(worker.artifact_hash || '') + ' &amp; Deploy Staged Canary' +
+        '<button type="button" onclick="advanceGenesisCase(\'' + escHtml(c.case_id) + '\', ' + Number(c.worker_step || 2) + ')" style="padding:8px 16px;border-radius:8px;border:none;background:var(--agent-color);color:#ffffff;font-size:12.5px;font-weight:800;cursor:pointer">' +
+          '▶ Run evidence, build, and independent review gates' +
+        '</button>';
+    } else if (status === 'awaiting_approval') {
+      actionsHtml =
+        '<button type="button" onclick="approveGenesisRelease(\'' + escHtml(c.case_id) + '\', \'' + escHtml(worker.artifact_hash || '') + '\')" style="padding:8px 16px;border-radius:8px;border:none;background:#059669;color:#ffffff;font-size:12.5px;font-weight:800;cursor:pointer">' +
+          '✓ Approve Artifact ' + escHtml(worker.artifact_hash || '') + ' &amp; Materialize Staged Repository' +
+        '</button>';
+    } else if (status === 'deployed_chronicle_pending') {
+      actionsHtml =
+        '<button type="button" onclick="approveGenesisRelease(\'' + escHtml(c.case_id) + '\', \'' + escHtml(release.approved_artifact_hash || '') + '\', true)" style="padding:8px 16px;border-radius:8px;border:1px solid #d97706;background:rgba(245,158,11,0.14);color:var(--text);font-size:12.5px;font-weight:800;cursor:pointer">' +
+          '↻ Retry Chronicle outcome only' +
         '</button>';
     } else if (status === 'spec_ready_step0') {
       actionsHtml =
         '<button type="button" onclick="advanceGenesisCase(\'' + escHtml(c.case_id) + '\', 2)" style="padding:8px 16px;border-radius:8px;border:none;background:var(--agent-color);color:#ffffff;font-size:12.5px;font-weight:800;cursor:pointer">' +
-          '▶ Promote Coding Worker to Step 2 (Isolated Sandbox Build + Forge &amp; Aegis Reviews)' +
+          '▶ Promote to Step 2 Agent Build &amp; Independent Reviews' +
         '</button>';
     } else if (status === 'deployed') {
       actionsHtml =
         '<button type="button" onclick="rollbackGenesisCase(\'' + escHtml(c.case_id) + '\')" style="padding:8px 16px;border-radius:8px;border:1px solid #d97706;background:rgba(245,158,11,0.14);color:var(--text);font-size:12.5px;font-weight:800;cursor:pointer">' +
-          '↺ Trigger Tested Canary Rollback (Restore Snapshot / Retire Canary)' +
+          '↺ Restore Prior Version or Retire Registration' +
+        '</button>';
+    } else if (status === 'rollback_chronicle_pending') {
+      actionsHtml =
+        '<button type="button" onclick="rollbackGenesisCase(\'' + escHtml(c.case_id) + '\', true)" style="padding:8px 16px;border-radius:8px;border:1px solid #d97706;background:rgba(245,158,11,0.14);color:var(--text);font-size:12.5px;font-weight:800;cursor:pointer">' +
+          '↻ Retry Chronicle rollback record only' +
         '</button>';
     } else if (status === 'rolled_back') {
       actionsHtml =
@@ -804,6 +865,7 @@
       }).join('');
       filesPreviewHtml = fileBlocks;
     }
+
 
     // Handoff list for this case
     const caseHandoffs = Array.isArray(c.handoffs) ? c.handoffs : [];
@@ -854,7 +916,7 @@
         (outcome.chronicle_memory_id ? (
           '<div style="padding:9px 12px;border-radius:8px;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.35)">' +
             '<strong style="color:var(--text);display:block;margin-bottom:2px">📜 Chronicle Durable Outcome (' + escHtml(outcome.chronicle_memory_id) + ')</strong>' +
-            'Deployed <strong>' + escHtml(outcome.agent_name) + ' v' + escHtml(outcome.version) + '</strong> (' + escHtml(outcome.release_scope) + ') · Rollback Snapshot Ready' +
+            'Materialized <strong>' + escHtml(outcome.agent_name) + ' v' + escHtml(outcome.version) + '</strong> (' + escHtml(outcome.release_scope) + ') · Version Snapshot Archived' +
           '</div>'
         ) : '') +
       '</div>' +

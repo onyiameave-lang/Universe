@@ -378,7 +378,7 @@ def _build_casual_nexus_reply(intent: str) -> str:
     )
 
 
-def _build_specialist_domain_output(domain: str, query: str) -> Tuple[str, str, Dict[str, Any], float]:
+def _build_specialist_domain_output(domain: str, query: str, agents: Optional[Dict[str, Any]] = None) -> Tuple[str, str, Dict[str, Any], float]:
     """Build a concise response from recorded sources; never manufacture metrics or feed items."""
     t0 = time.time()
     q_low = (query or "").lower()
@@ -506,12 +506,11 @@ def _build_specialist_domain_output(domain: str, query: str) -> Tuple[str, str, 
         return ("aegis", "audit.status", out, (time.time() - t0) * 1000.0)
 
     if domain == "creation":
-        genesis_root = ROOT_DIR / "Genesis"
-        if str(genesis_root) not in sys.path:
-            sys.path.insert(0, str(genesis_root))
+        genesis = (agents or {}).get("genesis")
+        cp = getattr(genesis, "control_plane", None)
         try:
-            from core.control_plane import get_genesis_control_plane  # type: ignore
-            cp = get_genesis_control_plane()
+            if cp is None:
+                raise RuntimeError("active Genesis agent is not connected to this request")
             snap = cp.get_dashboard_snapshot()
             cases = snap.get("cases") or []
             handoffs = snap.get("durable_handoffs_feed") or []
@@ -533,7 +532,7 @@ def _build_specialist_domain_output(domain: str, query: str) -> Tuple[str, str, 
                 f"- **Nexus** coordinates (owns `case_id`, deduplication, routing, and chooses **Repair**, **Extend**, **Tool**, **Create**, or **Defer**)\n"
                 f"- **Aegis** governs risk (sets preflight limits and reviews candidate permission boundaries before release)\n"
                 f"- **Genesis** creates (writes versioned specifications, runs the **Bounded Coding Worker** across Steps 0–3 in an isolated sandbox worktree, and never self-approves)\n"
-                f"- **Forge** evaluates (runs paired 6-suite baseline, validation, hidden holdout, integration, safety, and regression checks on frozen artifact hashes)\n"
+                f"- **Forge** evaluates (checks frozen artifact integrity, static safety, and isolated candidate plus independent acceptance tests)\n"
                 f"- **Chronicle** remembers (stores authoritative lifecycle outcomes, artifact hashes, approvals, deployments, and rollback snapshots)\n\n"
                 f"### Active Capability Cases ({len(cases)} Tracked, {len(handoffs)} Durable Handoffs)\n"
                 + ("\n".join(case_lines) if case_lines else "- No active capability cases recorded.")
@@ -857,6 +856,7 @@ def coordinate_query(
     query: str,
     user_id: str = "operator",
     target_agent: str = "nexus",
+    agents: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Execute an institutional multi-agent DAG coordination session through Nexus while
@@ -955,7 +955,7 @@ def coordinate_query(
     raw_outputs_by_agent: Dict[str, Dict[str, Any]] = {}
 
     # Level 0: Chronicle Memory Recall
-    chr_agent, chr_task, chr_out, chr_ms = _build_specialist_domain_output("memory", clean_q)
+    chr_agent, chr_task, chr_out, chr_ms = _build_specialist_domain_output("memory", clean_q, agents)
     raw_outputs_by_agent[chr_agent] = chr_out
     chr_env = extract_claim_envelope(chr_agent, "memory", chr_task, chr_out, latency_ms=chr_ms)
     all_envelopes.append(chr_env)
@@ -986,7 +986,7 @@ def coordinate_query(
         l1_nodes = []
         l1_max_ms = 0.0
         for dom in upstream_pool:
-            ag, tsk, raw_out, ms = _build_specialist_domain_output(dom, clean_q)
+            ag, tsk, raw_out, ms = _build_specialist_domain_output(dom, clean_q, agents)
             raw_outputs_by_agent[ag] = raw_out
             env = extract_claim_envelope(ag, dom, tsk, raw_out, latency_ms=ms)
             all_envelopes.append(env)
@@ -1018,7 +1018,7 @@ def coordinate_query(
         l2_nodes = []
         l2_max_ms = 0.0
         for dom in downstream_pool:
-            ag, tsk, raw_out, ms = _build_specialist_domain_output(dom, clean_q)
+            ag, tsk, raw_out, ms = _build_specialist_domain_output(dom, clean_q, agents)
             raw_outputs_by_agent[ag] = raw_out
             env = extract_claim_envelope(ag, dom, tsk, raw_out, latency_ms=ms)
             all_envelopes.append(env)
@@ -1414,7 +1414,8 @@ def _humanize_episode_item(ep: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
-def build_rich_agent_dashboard_data(agent_id: str, broker: str = "all") -> Dict[str, Any]:
+def build_rich_agent_dashboard_data(agent_id: str, broker: str = "all",
+                                   genesis_agent: Any = None) -> Dict[str, Any]:
     """
     Build authoritative, 100% file-backed KPI and primary/secondary feed arrays
     in plain, everyday human English for all 9 frontend HTML pages (/agents/{name}/data).
@@ -1721,12 +1722,15 @@ def build_rich_agent_dashboard_data(agent_id: str, broker: str = "all") -> Dict[
                     "overview": f"Atlas catalog entries recorded: {len(rows)}. No accuracy claim is made without a validated benchmark record.",
                     "metrics": metrics, **metrics, "primary_feed": rows, "secondary_feed": [], "desks": rows,
                     "symbol_hypotheses": []}
-        genesis_root = ROOT_DIR / "Genesis"
-        if str(genesis_root) not in sys.path:
-            sys.path.insert(0, str(genesis_root))
-        from core.control_plane import get_genesis_control_plane  # type: ignore
-        cp = get_genesis_control_plane()
-        return cp.get_dashboard_snapshot()
+        control_plane = getattr(genesis_agent, "control_plane", None)
+        if control_plane is None:
+            return {"id": "genesis", "agent": "genesis", "name": "Genesis",
+                    "repository": "Genesis", "domain": "Creation", "status": "unavailable",
+                    "running": None,
+                    "overview": "The active Genesis agent is not available to this dashboard request; no separate control-plane instance was created.",
+                    "metrics": {}, "cases": [], "durable_handoffs_feed": [],
+                    "data_status": "unavailable"}
+        return control_plane.get_dashboard_snapshot()
 
     if aid == "nexus":
         traces = _read_jsonl_safe(TRACE_LOG_PATH, limit=20)

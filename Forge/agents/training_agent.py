@@ -138,7 +138,7 @@ class ForgeAgent(BaseAgent):
                     "drift.assess", "drift.investigation.authorization_request",
                     "drift.investigation.execute", "drift.investigation.complete",
                     "hyperparameter.optimize", "backends.catalog",
-                    "experiment.run", "experiment.contract.submit",
+                    "experiment.run", "genesis.candidate.evaluate", "experiment.contract.submit",
                     "experiment.contract.execute", "experiment.contract.evaluate",
                     "experiment.contract.report", "experiment.reconciliation.authorization_request",
                     "experiment.reconciliation.reconcile", "oracle.improvement.request",
@@ -685,6 +685,9 @@ class ForgeAgent(BaseAgent):
 
     def execute(self, task: str, context: Dict[str, Any]) -> Dict[str, Any]:
         ctx = context
+        if task == "genesis.candidate.evaluate":
+            from Forge.core.genesis_candidate_review import evaluate_genesis_candidate
+            return evaluate_genesis_candidate(ctx)
         if task == "oracle.improvement.request":
             return self.oracle_improvement.request(ctx.get("request", {}))
         if task == "oracle.ablation.select":

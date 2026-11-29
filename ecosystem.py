@@ -64,8 +64,14 @@ def _load(folder, rel, cls, **kw):
     if not path.exists():
         return None
     r = ROOT / folder
-    if str(r) not in sys.path:
-        sys.path.insert(0, str(r))
+    # Every agent repository uses generic package names such as `core` and
+    # `agents`. API routers may have inserted a repository path earlier, so
+    # membership alone does not mean it is the active import root. Re-prioritize
+    # the requested repo before importing its modules after conflicts are purged.
+    repo_root = str(r)
+    while repo_root in sys.path:
+        sys.path.remove(repo_root)
+    sys.path.insert(0, repo_root)
     try:
         spec = importlib.util.spec_from_file_location(f"{folder}_{cls}", path)
         if spec is None or spec.loader is None:

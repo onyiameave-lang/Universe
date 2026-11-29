@@ -268,3 +268,7 @@ class SentinelAgent(BaseAgent):
     # in-process convenience for Oracle / Nexus
     def sentiment_for(self, symbol: str):
         return self.engine.sentiment_for(symbol)
+
+    def trading_sentiment_for(self, symbol: str):
+        """Use only the shared news snapshot; polling is scheduled outside trade proposals."""
+        return self.engine.sentiment_for(symbol, allow_live_refresh=False)

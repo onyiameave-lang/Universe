@@ -270,6 +270,10 @@ class PulseAgent(BaseAgent):
     def sentiment_for(self, symbol: str) -> Dict[str, Any]:
         return self.engine.sentiment_for(symbol)
 
+    def trading_sentiment_for(self, symbol: str) -> Dict[str, Any]:
+        """Return cached social evidence without making a symbol scan collect APIs."""
+        return self.engine.sentiment_for(symbol, allow_live_collect=False)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helper: extract per-category trends from a report dict

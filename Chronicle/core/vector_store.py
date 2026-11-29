@@ -17,6 +17,7 @@ FIX-HYBRID-01: hybrid_retriever observer — notified on add/update so SBERT
 from __future__ import annotations
 
 import json
+import errno
 import logging
 import os
 import sys
@@ -31,6 +32,20 @@ from core.embeddings import cosine_similarity  # type: ignore
 from core.memory_record import MemoryRecord      # type: ignore
 
 log = logging.getLogger("chronicle.vector_store")
+
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: Dict[str, Any] = {}
+
+
+def _thread_lock_for(path: Path) -> Any:
+    """Share one thread lock between store instances targeting the same file."""
+    key = os.path.normcase(str(path.resolve()))
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
 
 try:
     import numpy as _np
@@ -48,6 +63,13 @@ class VectorStore:
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self._path = self.storage_dir / "records.json"
         self._process_lock_path = self.storage_dir / "records.lock"
+        self._thread_process_lock = _thread_lock_for(self._process_lock_path)
+        try:
+            self._process_lock_timeout_sec = max(
+                1.0, float(os.getenv("CHRONICLE_FILE_LOCK_TIMEOUT_SEC", "120"))
+            )
+        except (TypeError, ValueError):
+            self._process_lock_timeout_sec = 120.0
         self._lock = threading.RLock()
         self._records: Dict[str, MemoryRecord] = {}
         self._matrix = None
@@ -95,30 +117,55 @@ class VectorStore:
 
     @contextmanager
     def _process_lock(self) -> Iterator[None]:
-        """Serialize store load/merge/write across processes on this machine."""
-        with self._process_lock_path.open("a+b") as handle:
-            if os.name == "nt":
-                import msvcrt
+        """Serialize store load/merge/write across threads and processes."""
+        with self._thread_process_lock:
+            with self._process_lock_path.open("a+b") as handle:
+                if os.name == "nt":
+                    import msvcrt
 
-                handle.seek(0, os.SEEK_END)
-                if handle.tell() == 0:
-                    handle.write(b"\0")
-                    handle.flush()
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                try:
-                    yield
-                finally:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
+                    handle.seek(0, os.SEEK_END)
+                    if handle.tell() == 0:
+                        handle.write(b"\0")
+                        handle.flush()
+                    deadline = time.monotonic() + self._process_lock_timeout_sec
+                    retry = 0
+                    while True:
+                        handle.seek(0)
+                        try:
+                            # LK_LOCK gives up after ten fixed one-second
+                            # attempts. Poll nonblocking so busy Chronicle
+                            # writers can use a configurable wait instead.
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                            break
+                        except OSError as exc:
+                            contention_errors = {
+                                errno.EACCES,
+                                getattr(errno, "EAGAIN", 11),
+                                getattr(errno, "EDEADLK", 36),
+                            }
+                            if exc.errno not in contention_errors:
+                                raise
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                raise TimeoutError(
+                                    "Timed out waiting for Chronicle records lock "
+                                    f"after {self._process_lock_timeout_sec:.1f}s."
+                                ) from exc
+                            time.sleep(min(0.05 * (2 ** min(retry, 3)), 0.4, remaining))
+                            retry += 1
+                    try:
+                        yield
+                    finally:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def _persist(self) -> None:
         """Merge and atomically persist without shared-temp or cross-process races."""

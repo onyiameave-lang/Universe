@@ -29,6 +29,7 @@ Env vars
 from __future__ import annotations
 
 import os
+import queue
 import re
 import sys
 import threading
@@ -175,6 +176,49 @@ class IntelligenceEngine:
         self._posts: List[Dict[str, Any]] = []
         self._sentiment_cache: Dict[str, tuple] = {}
         self._sentiment_cache_lock = threading.Lock()
+        self._trading_refresh_queue: queue.Queue = queue.Queue(maxsize=64)
+        self._trading_refresh_queued = set()
+        self._trading_refresh_lock = threading.Lock()
+        self._trading_refresh_worker_started = False
+
+    def _schedule_trading_refresh(self, symbol: str) -> None:
+        key = symbol.strip().upper()
+        if not key:
+            return
+        with self._trading_refresh_lock:
+            if key in self._trading_refresh_queued:
+                return
+            try:
+                self._trading_refresh_queue.put_nowait(key)
+            except queue.Full:
+                log.warning("Pulse background refresh queue full; keeping cached evidence for %s", key)
+                return
+            self._trading_refresh_queued.add(key)
+            if self._trading_refresh_worker_started:
+                return
+            self._trading_refresh_worker_started = True
+
+        threading.Thread(
+            target=self._run_trading_refresh_queue,
+            name="pulse-trading-evidence-refresh",
+            daemon=True,
+        ).start()
+
+    def _run_trading_refresh_queue(self) -> None:
+        while True:
+            key = self._trading_refresh_queue.get()
+            try:
+                # Collect without LLM or Chronicle enrichment. A collector stall
+                # occupies only this bounded daemon worker, never a symbol proposal.
+                self.gather(topics=[key], limit=10, allow_external_enrichment=False)
+                with self._sentiment_cache_lock:
+                    self._sentiment_cache.pop(key, None)
+            except Exception:
+                log.warning("Pulse background social refresh failed for %s", key, exc_info=True)
+            finally:
+                with self._trading_refresh_lock:
+                    self._trading_refresh_queued.discard(key)
+                self._trading_refresh_queue.task_done()
 
     # ── Chronicle cache helpers ───────────────────────────────────────────────
     def _chronicle_recent_report(self) -> Optional[Dict[str, Any]]:
@@ -396,13 +440,15 @@ class IntelligenceEngine:
                 "fallback_mode": fallback_mode}
 
     # ── sentiment_for ─────────────────────────────────────────────────────────
-    def sentiment_for(self, symbol: str) -> Dict[str, Any]:
+    def sentiment_for(self, symbol: str, *, allow_live_collect: bool = True) -> Dict[str, Any]:
         sym_upper = symbol.upper()
         now = time.time()
         with self._sentiment_cache_lock:
             cached = self._sentiment_cache.get(sym_upper)
             if (cached and now - cached[0] < _SENTIMENT_CACHE_TTL
                     and now < cached[2]):
+                if not allow_live_collect and cached[1].get("evidence_state") != "fresh":
+                    self._schedule_trading_refresh(sym_upper)
                 return dict(cached[1])
 
         def _matches(p: Dict[str, Any]) -> bool:
@@ -422,6 +468,15 @@ class IntelligenceEngine:
 
         rel = [p for p in self._posts if _matches(p) and _is_fresh(p)]
         if not rel:
+            if not allow_live_collect:
+                # Oracle asks for the latest already-collected evidence only.
+                # Running social collectors inside a per-symbol trade proposal
+                # couples broker scanning latency to multiple external APIs.
+                self._schedule_trading_refresh(sym_upper)
+                return {"symbol": symbol, "sentiment": 0.0,
+                        "post_count": 0, "confidence": 0.0,
+                        "evidence_state": "degraded",
+                        "note": "no fresh cached social evidence; live collection is outside the trading path"}
             # This method feeds Oracle's per-symbol trading decision. Keep it
             # bounded and independent of optional LLM/Chronicle lookups: those
             # calls used to run once per post and could hold a symbol scan for

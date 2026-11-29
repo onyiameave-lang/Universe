@@ -35,6 +35,7 @@ import logging
 import json
 import math
 import os
+import queue
 import sys
 import time
 import threading
@@ -287,6 +288,9 @@ class OracleAgent(BaseAgent):
             chronicle=chronicle_client,
         )
         self._champion_confidence = ChampionConfidenceTracker(chronicle_client=chronicle_client)
+        self._chronicle_signal_queue: queue.Queue = queue.Queue(maxsize=256)
+        self._chronicle_signal_worker_started = False
+        self._chronicle_signal_worker_lock = threading.Lock()
         # Oracle V2 CIO Engine (Boss + Scout, Portfolio, and Risk Sub-Agents)
         self.cio = OracleCIOEngine(
             oracle_agent=self,
@@ -2072,21 +2076,41 @@ class OracleAgent(BaseAgent):
             content = (f"Oracle {symbol} [{sig.get('regime')}]: {sig['signal']['call']} "
                        f"conf {sig['signal']['confidence']} "
                        f"({'evolved' if sig['using_evolved_champion'] else 'indicator'}).")
-            tags = ["oracle", symbol, sig.get("regime", "?")]
-            store_fn = getattr(self.chronicle, "store", None)
-            if callable(store_fn):
-                store_fn(content=content, memory_type="episodic", domain="trading",
-                         tags=tags, source="oracle")
-            elif hasattr(self.chronicle, "act"):
-                self.chronicle.act("memory.store", {
-                    "content": content,
-                    "pillar": "episodic",
-                    "domain": "trading",
-                    "tags": tags,
-                    "_sender": "oracle",
-                })
+            self._chronicle_signal_queue.put_nowait((content, symbol, sig.get("regime", "?")))
+            with self._chronicle_signal_worker_lock:
+                if not self._chronicle_signal_worker_started:
+                    worker = threading.Thread(
+                        target=self._run_chronicle_signal_writer,
+                        name="oracle-chronicle-signal-writer",
+                        daemon=True,
+                    )
+                    worker.start()
+                    self._chronicle_signal_worker_started = True
+        except queue.Full:
+            # The decision ledger remains the authoritative per-decision log.
+            # Do not block a broker proposal or let optional recall memory stall scans.
+            log.warning("Chronicle signal-memory queue full; decision ledger remains authoritative (%s)", symbol)
         except Exception:
-            log.debug("chronicle persist failed")
+            log.warning("Chronicle signal-memory enqueue failed for %s", symbol, exc_info=True)
+
+    def _run_chronicle_signal_writer(self) -> None:
+        while True:
+            content, symbol, regime = self._chronicle_signal_queue.get()
+            try:
+                tags = ["oracle", symbol, regime]
+                store_fn = getattr(self.chronicle, "store", None)
+                if callable(store_fn):
+                    store_fn(content=content, memory_type="episodic", domain="trading",
+                             tags=tags, source="oracle")
+                elif hasattr(self.chronicle, "act"):
+                    self.chronicle.act("memory.store", {
+                        "content": content, "pillar": "episodic", "domain": "trading",
+                        "tags": tags, "_sender": "oracle",
+                    })
+            except Exception:
+                log.warning("Chronicle signal-memory write failed for %s", symbol, exc_info=True)
+            finally:
+                self._chronicle_signal_queue.task_done()
 
     def get_status(self):
         base = super().get_status() if _HAS_SHARED else {"name": self.name}

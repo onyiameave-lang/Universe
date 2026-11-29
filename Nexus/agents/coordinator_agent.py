@@ -230,7 +230,7 @@ class NexusAgent(BaseAgent):
     repository = "Nexus"
     domain = "coordination"
     description = "Institutional coordinator: SLAs, breakers, parallel orchestration, learned collaboration."
-    capabilities = ["domain.classify", "ecosystem.route", "ecosystem.orchestrate", "ecosystem.monitor",
+    capabilities = ["domain.classify", "ecosystem.route", "ecosystem.orchestrate", "ecosystem.monitor", "genesis.case.decide",
                     "collaboration.create", "collaboration.graph", "execution.stats", "ecosystem.reinforce"]
     channels = ["ecosystem.coordination", "ecosystem.broadcast", "ecosystem.health"]
     memory_namespace = "nexus_memory"
@@ -800,6 +800,9 @@ class NexusAgent(BaseAgent):
 
         if task == "domain.classify":
             return {"status": "complete", "classification": self.classifier.classify(ctx.get("query", ""))}
+        if task == "genesis.case.decide":
+            from Nexus.core.genesis_case_policy import decide_genesis_case
+            return decide_genesis_case(ctx)
         if task == "ecosystem.orchestrate":
             return {"status": "complete", "session": self.orchestrator.run(
                 ctx.get("query", ""), ctx.get("user_id", "user"), priority=priority)}

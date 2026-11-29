@@ -21,6 +21,9 @@ LOWER confidence (honest uncertainty), agreement raises it.
 from __future__ import annotations
 
 import logging
+import queue
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("oracle.signal_fusion")
@@ -34,6 +37,14 @@ class SignalFusion:
         self.sentinel = sentinel
         self.pulse = pulse
         self.chronicle = chronicle
+        # Chronicle recall is useful context, but disk/index contention must not
+        # hold a live symbol proposal. A single bounded daemon worker refreshes
+        # per-symbol/regime snapshots while proposals consume the last result.
+        self._memory_cache: Dict[str, Dict[str, Any]] = {}
+        self._memory_pending = set()
+        self._memory_queue: queue.Queue = queue.Queue(maxsize=128)
+        self._memory_lock = threading.Lock()
+        self._memory_worker_started = False
 
     def _technical_signal(self, technicals: Dict[str, Any]) -> Dict[str, Any]:
         if "error" in technicals:
@@ -69,7 +80,8 @@ class SignalFusion:
             return {"direction": 0.0, "confidence": 0.0,
                     "evidence_state": "degraded", "note": "sentinel unavailable"}
         try:
-            s = self.sentinel.sentiment_for(symbol)
+            trading_snapshot = getattr(self.sentinel, "trading_sentiment_for", None)
+            s = trading_snapshot(symbol) if callable(trading_snapshot) else self.sentinel.sentiment_for(symbol)
             return {"direction": s.get("sentiment", 0.0),
                    "confidence": s.get("confidence", 0.0),
                    "evidence_state": s.get("evidence_state", "unknown"),
@@ -88,7 +100,8 @@ class SignalFusion:
             return {"direction": 0.0, "confidence": 0.0,
                     "evidence_state": "degraded", "note": "pulse unavailable"}
         try:
-            s = self.pulse.sentiment_for(symbol)
+            trading_snapshot = getattr(self.pulse, "trading_sentiment_for", None)
+            s = trading_snapshot(symbol) if callable(trading_snapshot) else self.pulse.sentiment_for(symbol)
             conf = s.get("confidence", 0.0)
             # a manipulation warning slashes social confidence
             if s.get("manipulation_warning"):
@@ -107,25 +120,63 @@ class SignalFusion:
     def _memory_signal(self, symbol: str, regime: str) -> Dict[str, Any]:
         if self.chronicle is None:
             return {"direction": 0.0, "confidence": 0.0, "note": "chronicle unavailable"}
-        try:
-            mems = self.chronicle.search(query=f"{symbol} {regime} strategy outcome",
-                                        domain="trading", limit=4, requester="oracle",
-                                        record_usage=False)
-            if not mems:
-                return {"direction": 0.0, "confidence": 0.0, "note": "no prior memory"}
-            # infer directional lesson from memory summaries
-            score, n = 0.0, 0
-            for m in mems:
-                text = (m.get("summary", "") if isinstance(m, dict) else str(m)).lower()
-                if any(w in text for w in ("profit", "worked", "success", "long", "up")):
-                    score += 1; n += 1
-                elif any(w in text for w in ("loss", "failed", "short", "down")):
-                    score -= 1; n += 1
-            direction = score / n if n else 0.0
-            return {"direction": round(direction, 3), "confidence": min(len(mems) / 4.0, 0.7),
-                   "memories": len(mems)}
-        except Exception:
-            return {"direction": 0.0, "confidence": 0.0, "note": "chronicle error"}
+        key = f"{symbol.upper()}::{regime.lower()}"
+        now = time.monotonic()
+        with self._memory_lock:
+            cached = self._memory_cache.get(key)
+            if key not in self._memory_pending:
+                try:
+                    self._memory_queue.put_nowait((key, symbol.upper(), regime.lower()))
+                    self._memory_pending.add(key)
+                except queue.Full:
+                    log.warning("Chronicle recall queue full; using cached evidence for %s", key)
+            if not self._memory_worker_started:
+                worker = threading.Thread(target=self._run_memory_refresh, name="oracle-chronicle-recall", daemon=True)
+                worker.start()
+                self._memory_worker_started = True
+
+        if cached is None:
+            return {"direction": 0.0, "confidence": 0.0,
+                    "note": "Chronicle recall pending; proposal used no unverified memory evidence",
+                    "evidence_state": "degraded"}
+        age = max(0.0, now - float(cached.get("cached_at", now)))
+        decay = max(0.25, 1.0 - age / 86400.0)
+        return {
+            "direction": cached["direction"],
+            "confidence": round(cached["confidence"] * decay, 3),
+            "memories": cached["memories"],
+            "cache_age_sec": round(age, 1),
+            "evidence_state": "cached",
+        }
+
+    def _run_memory_refresh(self) -> None:
+        while True:
+            key, symbol, regime = self._memory_queue.get()
+            try:
+                mems = self.chronicle.search(
+                    query=f"{symbol} {regime} strategy outcome", domain="trading",
+                    limit=4, requester="oracle", record_usage=False,
+                )
+                score, count = 0.0, 0
+                for memory in mems or []:
+                    text = (memory.get("summary", "") if isinstance(memory, dict) else str(memory)).lower()
+                    if any(word in text for word in ("profit", "worked", "success", "long", "up")):
+                        score += 1; count += 1
+                    elif any(word in text for word in ("loss", "failed", "short", "down")):
+                        score -= 1; count += 1
+                with self._memory_lock:
+                    self._memory_cache[key] = {
+                        "direction": round(score / count, 3) if count else 0.0,
+                        "confidence": min(len(mems or []) / 4.0, 0.7),
+                        "memories": len(mems or []),
+                        "cached_at": time.monotonic(),
+                    }
+            except Exception:
+                log.warning("Chronicle recall refresh failed for %s", key, exc_info=True)
+            finally:
+                with self._memory_lock:
+                    self._memory_pending.discard(key)
+                self._memory_queue.task_done()
 
     def fuse(self, symbol: str, technicals: Dict[str, Any]) -> Dict[str, Any]:
         streams = {

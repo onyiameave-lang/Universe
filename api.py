@@ -46,6 +46,8 @@ from Sentinel.api.interface import router as sentinel_router
 from Forge.api.interface import router as forge_router
 from Genesis.api.interface import router as genesis_router
 from Chronicle.api.interface import router as chronicle_router
+from api_routes.agent_dashboard import router as agent_dashboard_router
+from api_routes.agent_dashboard import UNIVERSE_AGENT_NAMES as ALL_UNIVERSE_AGENTS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
@@ -56,6 +58,46 @@ AGENTS: Dict[str, Any] = {}
 LOGS: List[Dict[str, Any]] = []
 _ORACLE_RUNNERS: Dict[str, Dict[str, Any]] = {}
 _ORACLE_RUNNERS_LOCK = threading.Lock()
+_ORACLE_RUNNER_STOP_GRACE_SEC = 15
+
+
+def _stop_owned_oracle_process(process: subprocess.Popen, broker_name: str) -> bool:
+    """Stop an API-owned trader, escalating only after its graceful window expires."""
+    if process.poll() is not None:
+        return True
+    try:
+        process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+        process.wait(timeout=_ORACLE_RUNNER_STOP_GRACE_SEC)
+        logger.info("Oracle %s trader stopped gracefully (pid=%s)", broker_name, process.pid)
+        return True
+    except subprocess.TimeoutExpired:
+        logger.error("Oracle %s trader ignored graceful shutdown; terminating pid=%s",
+                     broker_name, process.pid)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not request Oracle %s trader shutdown (pid=%s): %s",
+                       broker_name, process.pid, type(exc).__name__)
+
+    # This child is an API-owned, demo-only process. Do not leave its workers
+    # behind to contend with a later run. Broker state must be reconciled on
+    # the next start because termination can interrupt an in-flight request.
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        logger.critical("Oracle %s trader did not exit after terminate; killing pid=%s",
+                        broker_name, process.pid)
+        try:
+            process.kill()
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            logger.critical("Could not confirm Oracle %s trader exit (pid=%s)",
+                            broker_name, process.pid)
+            return False
+    except (OSError, ValueError) as exc:
+        logger.critical("Could not terminate Oracle %s trader (pid=%s): %s",
+                        broker_name, process.pid, type(exc).__name__)
+        return process.poll() is not None
+    return process.poll() is not None
 
 AGENT_CHAT_TASKS = {
     "oracle":    "portfolio.status",
@@ -442,11 +484,12 @@ async def lifespan(app: FastAPI):
     logger.info("Booting AI Ecosystem...")
     add_log("system", "boot", "Starting AI Ecosystem")
     AGENTS.clear()
-    # A local Forge V2 bridge can run beside the V1 trading process without
-    # starting another Oracle agent. Forge and Chronicle are the only required
-    # agents; Atlas remains available for Forge's optional research support.
+    # The V2 bridge can run beside a V1 trading process without starting a
+    # second Oracle agent. Boot the shared governance/research dependencies
+    # needed by Genesis capability cases, but keep Sentinel, Pulse, and Oracle
+    # out of this bridge-only process.
     bridge_only = os.getenv("ORACLE_FORGE_BRIDGE_ONLY", "false").strip().lower() in {"1", "true", "yes"}
-    boot_order = (["chronicle", "atlas", "forge"] if bridge_only else
+    boot_order = (["chronicle", "atlas", "nexus", "aegis", "forge", "genesis"] if bridge_only else
                   ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "genesis", "oracle"])
     chronicle = None
     for name in boot_order:
@@ -466,7 +509,9 @@ async def lifespan(app: FastAPI):
             elif name == "forge":
                 inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"))
             elif name == "genesis":
-                inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"), aegis_client=AGENTS.get("aegis"), nexus_client=AGENTS.get("nexus"))
+                inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"),
+                         aegis_client=AGENTS.get("aegis"), nexus_client=AGENTS.get("nexus"),
+                         forge_client=AGENTS.get("forge"))
             elif name == "oracle":
                 inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"),
                          sentinel_client=AGENTS.get("sentinel"), pulse_client=AGENTS.get("pulse"),
@@ -492,6 +537,8 @@ async def lifespan(app: FastAPI):
                 nexus.register_agent(agent_name, agent)
             except Exception as exc:
                 logger.warning("Could not register %s with Nexus: %s", agent_name, exc)
+    app.state.agents = AGENTS
+    app.state.agent_dashboard_builder = _get_rich_or_fallback_dashboard
     yield
     with _ORACLE_RUNNERS_LOCK:
         owned_runners = list(_ORACLE_RUNNERS.items())
@@ -499,14 +546,10 @@ async def lifespan(app: FastAPI):
         process = record.get("process")
         if not process or process.poll() is not None:
             continue
-        try:
-            process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
-            await run_in_threadpool(process.wait, 10)
-        except subprocess.TimeoutExpired:
-            logger.error("Oracle %s trader did not stop gracefully during API shutdown (pid=%s)",
-                         broker_name, process.pid)
-        except (OSError, ValueError) as exc:
-            logger.warning("Could not request Oracle %s trader shutdown: %s", broker_name, type(exc).__name__)
+        stopped = await run_in_threadpool(_stop_owned_oracle_process, process, broker_name)
+        if not stopped:
+            logger.critical("Oracle %s trader may still be running after API shutdown (pid=%s)",
+                            broker_name, process.pid)
     for name, agent in list(AGENTS.items()):
         try:
             if hasattr(agent, "stop"):
@@ -525,6 +568,7 @@ app.include_router(sentinel_router, prefix="/api/sentinel", tags=["Sentinel"])
 app.include_router(forge_router, prefix="/api/forge", tags=["Forge"])
 app.include_router(genesis_router, prefix="/api/genesis", tags=["Genesis"])
 app.include_router(chronicle_router, prefix="/api/chronicle", tags=["Chronicle"])
+app.include_router(agent_dashboard_router)
 
 @app.get("/")
 async def root():
@@ -681,7 +725,7 @@ async def start_oracle_run(request: Request):
 
 @app.post("/api/oracle/run/stop")
 async def stop_oracle_run(request: Request):
-    """Ask only an API-owned trader process to shut down gracefully."""
+    """Stop only an API-owned trader and confirm its process has exited."""
     _require_local_oracle_control(request)
     try:
         body = await request.json()
@@ -695,16 +739,14 @@ async def stop_oracle_run(request: Request):
         process = record.get("process")
         if not process or process.poll() is not None:
             raise HTTPException(status_code=404, detail="No API-owned Oracle run is active for this broker")
-        try:
-            if os.name == "nt":
-                process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                process.send_signal(signal.SIGINT)
-            record["stop_requested_at_unix"] = time.time()
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=500, detail="Could not send a graceful stop request") from exc
-    return {"status": "stop_requested", "broker": broker, "pid": process.pid,
-            "message": "Graceful stop requested. The trader is shutting down and releasing its broker connection."}
+        record["stop_requested_at_unix"] = time.time()
+    stopped = await run_in_threadpool(_stop_owned_oracle_process, process, broker)
+    if not stopped:
+        raise HTTPException(status_code=500,
+                            detail=f"Could not confirm the {broker.upper()} trader process exited; inspect its PID and broker state")
+    return {"status": "stopped", "broker": broker, "pid": process.pid,
+            "exit_code": process.returncode,
+            "message": "The trader process has exited. Reconcile open broker positions before starting another run."}
 
 
 @app.post("/internal/forge/act")
@@ -851,13 +893,13 @@ async def oracle_forge_training_status(request: Request):
         raise HTTPException(status_code=503, detail="Chronicle Oracle training status is unavailable")
     return result
 
-ALL_UNIVERSE_AGENTS = ("nexus", "oracle", "atlas", "sentinel", "pulse", "forge", "aegis", "chronicle", "genesis")
-
 def _get_rich_or_fallback_dashboard(name: str, broker: str = "all") -> Dict[str, Any]:
     name_low = name.strip().lower()
     try:
         from Nexus.api.coordination_bridge import build_rich_agent_dashboard_data
-        rich = build_rich_agent_dashboard_data(name_low, broker=broker)
+        rich = build_rich_agent_dashboard_data(
+            name_low, broker=broker, genesis_agent=AGENTS.get("genesis")
+        )
         if name_low in AGENTS:
             agent = AGENTS[name_low]
             try:
@@ -920,38 +962,6 @@ def _get_rich_or_fallback_dashboard(name: str, broker: str = "all") -> Dict[str,
 @app.get("/api/status")
 async def api_status():
     return await health()
-
-@app.get("/agents")
-async def list_agents():
-    results = []
-    seen = set()
-    for name in list(ALL_UNIVERSE_AGENTS) + list(AGENTS.keys()):
-        name_low = name.strip().lower()
-        if name_low in seen:
-            continue
-        seen.add(name_low)
-        data = await run_in_threadpool(_get_rich_or_fallback_dashboard, name_low)
-        results.append({
-            "id": data.get("id", name_low),
-            "name": data.get("name", name_low.title()),
-            "repository": data.get("repository", name_low.title()),
-            "domain": data.get("domain", ""),
-            "description": data.get("description", data.get("overview", "")),
-            "status": data.get("status", "online"),
-            "running": data.get("running", True),
-            "capabilities": data.get("capabilities", []),
-            "overview": data.get("overview", ""),
-            "suggestions": data.get("suggestions", []),
-            "metrics": data.get("metrics", {}),
-        })
-    return results
-
-@app.get("/agents/{name}/data")
-async def agent_data(name: str, broker: str = "all"):
-    name_low = name.strip().lower()
-    if name_low not in AGENTS and name_low not in ALL_UNIVERSE_AGENTS:
-        raise HTTPException(status_code=404, detail=f"Agent '{name}' not found")
-    return await run_in_threadpool(_get_rich_or_fallback_dashboard, name_low, broker)
 
 @app.get("/logs")
 async def get_logs(limit: int = 10):
@@ -1219,7 +1229,7 @@ def _build_fastapi_human_agent_reply(name: str, message: str, mode: str = "auto"
     q_low = clean_msg.lower()
 
     if agent_id == "nexus":
-        trace = coordinate_query(clean_msg, user_id="operator", target_agent="nexus")
+        trace = coordinate_query(clean_msg, user_id="operator", target_agent="nexus", agents=AGENTS)
         reply_text = str(trace.get("final_synthesis") or trace.get("human_synthesis") or "").strip()
         return {
             "agent": "nexus",

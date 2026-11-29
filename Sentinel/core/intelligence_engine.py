@@ -174,6 +174,8 @@ class IntelligenceEngine:
         self._sentiment_snapshot_at = 0.0
         self._sentiment_snapshot_status: Dict[str, Any] = {}
         self._sentiment_refresh_lock = __import__("threading").Lock()
+        self._sentiment_refresh_worker_lock = __import__("threading").Lock()
+        self._sentiment_refresh_worker_active = False
         self._gather_cache: Dict[Any, Any] = {}
         self._gather_cache_lock = __import__("threading").Lock()
 
@@ -221,9 +223,32 @@ class IntelligenceEngine:
             self._sentiment_snapshot_status = gathered.get("source_status", {})
             self._sentiment_snapshot_at = time.time()
 
-    def articles_for_symbol(self, symbol: str) -> Dict[str, Any]:
-        """Return fresh, symbol-matched items from the shared polling snapshot."""
-        self._refresh_sentiment_snapshot()
+    def _schedule_sentiment_snapshot_refresh(self) -> None:
+        """Refresh the shared news snapshot off Oracle's proposal thread."""
+        with self._sentiment_refresh_worker_lock:
+            if self._sentiment_refresh_worker_active:
+                return
+            self._sentiment_refresh_worker_active = True
+
+        def refresh() -> None:
+            try:
+                self._refresh_sentiment_snapshot()
+            except Exception:
+                log.warning("Background Sentinel sentiment refresh failed", exc_info=True)
+            finally:
+                with self._sentiment_refresh_worker_lock:
+                    self._sentiment_refresh_worker_active = False
+
+        __import__("threading").Thread(
+            target=refresh, name="sentinel-sentiment-refresh", daemon=True
+        ).start()
+
+    def articles_for_symbol(self, symbol: str, *, allow_refresh: bool = True) -> Dict[str, Any]:
+        """Return symbol-matched snapshot items; optional polling is for non-trading calls."""
+        if allow_refresh:
+            self._refresh_sentiment_snapshot()
+        elif time.time() - self._sentiment_snapshot_at >= _SENTIMENT_REFRESH_SEC:
+            self._schedule_sentiment_snapshot_refresh()
         return {
             "articles": self._matching_fresh_articles(self._sentiment_snapshot, symbol),
             "source_status": self._sentiment_snapshot_status,
@@ -253,28 +278,6 @@ class IntelligenceEngine:
             if not results:
                 return None
 
-            def _refresh_sentiment_snapshot(self) -> None:
-                if time.time() - self._sentiment_snapshot_at < _SENTIMENT_REFRESH_SEC:
-                    return
-                with self._sentiment_refresh_lock:
-                    if time.time() - self._sentiment_snapshot_at < _SENTIMENT_REFRESH_SEC:
-                        return
-                    _socket.setdefaulttimeout(15)
-                    gathered = self.gather(
-                        topics=None, limit=8, consult_chronicle=False,
-                        include_deep_analysis=False)
-                    self._sentiment_snapshot = gathered.get("articles", [])
-                    self._sentiment_snapshot_status = gathered.get("source_status", {})
-                    self._sentiment_snapshot_at = time.time()
-
-            def articles_for_symbol(self, symbol: str) -> Dict[str, Any]:
-                """Return only fresh, symbol-matched news from the shared polling snapshot."""
-                self._refresh_sentiment_snapshot()
-                return {
-                    "articles": self._matching_fresh_articles(self._sentiment_snapshot, symbol),
-                    "source_status": self._sentiment_snapshot_status,
-                    "snapshot_age_sec": round(time.time() - self._sentiment_snapshot_at, 1),
-                }
             # results may be a list of dicts or a dict with a 'results' key
             hits = results if isinstance(results, list) else results.get("results", [])
             if not hits:
@@ -525,8 +528,9 @@ class IntelligenceEngine:
         self._preserve(report)
         return {"status": "complete", "report": report}
 
-    def sentiment_for(self, symbol: str, topics: Optional[List[str]] = None) -> Dict[str, Any]:
-        snapshot = self.articles_for_symbol(symbol)
+    def sentiment_for(self, symbol: str, topics: Optional[List[str]] = None,
+                      *, allow_live_refresh: bool = True) -> Dict[str, Any]:
+        snapshot = self.articles_for_symbol(symbol, allow_refresh=allow_live_refresh)
         snapshot_age = snapshot["snapshot_age_sec"]
         rel = snapshot["articles"]
         if not rel:

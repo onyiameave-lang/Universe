@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Query, Request
 
 from Nexus.api.coordination_bridge import (  # type: ignore
     coordinate_query,
@@ -38,12 +38,13 @@ async def get_memory_matrix(limit: int = Query(12, ge=1, le=50)) -> Dict[str, An
 
 
 @router.post("/coordinate")
-async def post_coordinate(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+async def post_coordinate(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Run an institutional multi-agent DAG coordination session through Nexus."""
     query = str(payload.get("query") or payload.get("message") or "Coordinate ecosystem status")
     user_id = str(payload.get("user_id") or "operator")
     target_agent = str(payload.get("target_agent") or "nexus")
-    trace = coordinate_query(query=query, user_id=user_id, target_agent=target_agent)
+    agents = getattr(request.app.state, "agents", {})
+    trace = coordinate_query(query=query, user_id=user_id, target_agent=target_agent, agents=agents)
     return {
         "status": "complete",
         "agent": "nexus",

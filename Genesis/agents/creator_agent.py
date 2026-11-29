@@ -56,9 +56,7 @@ class GenesisAgent(BaseAgent):
     domain = "creation"
     description = "Institutional agent factory & durable capability control plane: design, synthesize, certify, gate, deploy."
     capabilities = [
-        "capability.analyze", "agent.design", "agent.create", "agent.deploy",
-        "agent.rollback", "agent.retire", "gap.respond", "registry.list",
-        "case.open", "case.advance", "case.approve_release", "case.rollback",
+        "capability.analyze", "agent.design", "registry.list",
         "case.list", "case.get", "control_plane.snapshot",
     ]
     channels = ["ecosystem.creation", "ecosystem.agents", "ecosystem.broadcast"]
@@ -85,9 +83,6 @@ class GenesisAgent(BaseAgent):
     def register_strategies(self) -> None:
         if self.reasoning is None:
             return
-        self.reasoning.register_strategy("gap_response", "create_new", "_strat_create_new",
-            reasons_for=["fills a genuinely uncovered domain"],
-            reasons_against=["most expensive; new surface to maintain"])
         self.reasoning.register_strategy("gap_response", "evolve_existing", "_strat_evolve",
             reasons_for=["cheaper; preserves identity"],
             reasons_against=["only viable if an agent nearly covers it"])
@@ -99,18 +94,7 @@ class GenesisAgent(BaseAgent):
         log.info("Genesis institutional factory online. Brain: %s | created: %d",
                  self.has_brain, self.factory.registry.stats()["total_created"])
 
-    # ---- gap-response strategy handlers ----
-
-    def _strat_create_new(self, c) -> Dict[str, Any]:
-        analysis = self.factory.analyze_gap(c.get("domain", ""), c.get("query", ""))
-        if analysis["recommendation"] != "create_new_agent":
-            return {"status": "error", "message": "domain already covered", "analysis": analysis}
-        bp = self.factory.design(c.get("name") or f"{c.get('domain','X').title()}Agent",
-                               c.get("domain", ""), c.get("purpose", f"Handle {c.get('domain')} tasks"),
-                               c.get("objectives"), c.get("capabilities"))
-        result = self.factory.create(bp["blueprint_id"], reason=c.get("reason", "gap response"))
-        ok = result.get("status") in ("awaiting_approval", "deployed")
-        return {"status": "complete" if ok else "error", "creation": result, "blueprint": bp}
+    # ---- gap-response advisory handlers; none can create or deploy files ----
 
     def _strat_evolve(self, c) -> Dict[str, Any]:
         # viable only if a live agent shares the domain (near-coverage)
@@ -136,64 +120,30 @@ class GenesisAgent(BaseAgent):
             return {"status": "complete", "analysis": self.factory.analyze_gap(
                 ctx.get("domain", ""), ctx.get("query", ""))}
         if task == "gap.respond":
-            if self.reasoning is not None:
-                return self.solve("gap_response", {"domain": ctx.get("domain", ""),
-                    "query": ctx.get("query", ""), "name": ctx.get("name"),
-                    "purpose": ctx.get("purpose"), "capabilities": ctx.get("capabilities"),
-                    "objectives": ctx.get("objectives"), "reason": ctx.get("reason", "gap")})
-            return self._strat_create_new(ctx)
+            return {"status": "blocked", "message": "Agent creation must begin as an authenticated, durable Genesis capability case."}
         if task == "agent.design":
             return {"status": "complete", "blueprint": self.factory.design(
                 ctx.get("name", ""), ctx.get("domain", ""), ctx.get("purpose", ""),
                 ctx.get("objectives"), ctx.get("capabilities"),
                 ctx.get("security_level", "standard"))}
         if task == "agent.create":
-            return self.factory.create(ctx.get("blueprint_id", ""), ctx.get("reason", ""))
+            return {"status": "blocked", "message": "Direct agent.create is disabled; open an authenticated Genesis capability case."}
         if task == "agent.deploy":
-            return self.factory.deploy(ctx.get("record_id", ""),
-                                     human_confirm=ctx.get("human_confirm", False))
+            return {"status": "blocked", "message": "Direct agent.deploy is disabled; use authenticated case approval bound to a frozen artifact hash."}
         if task == "agent.rollback":
-            target = Path(self.factory.output_root) / ctx.get("name", "")
-            return self.factory.registry.rollback(ctx.get("name", ""),
-                                                 ctx.get("to_version", 1), target)
+            return {"status": "blocked", "message": "Direct agent.rollback is disabled; use the authenticated case rollback route."}
         if task == "agent.retire":
-            return self.factory.registry.retire(ctx.get("name", ""), ctx.get("reason", ""))
+            return {"status": "blocked", "message": "Direct agent.retire is disabled; use the authenticated case rollback route."}
         if task == "registry.list":
             return {"status": "complete", "registry": self.factory.registry.stats()}
         if task == "case.open":
-            return self.control_plane.open_case(
-                title=ctx.get("title", ""),
-                domain=ctx.get("domain", ""),
-                trigger_type=ctx.get("trigger_type", "unmet_user_request"),
-                problem_statement=ctx.get("problem_statement", ""),
-                requested_by=ctx.get("requested_by", ctx.get("_sender", "operator")),
-                parent_case_id=ctx.get("parent_case_id"),
-                preferred_decision=ctx.get("preferred_decision", "auto"),
-                proposed_name=ctx.get("proposed_name"),
-                capabilities=ctx.get("capabilities"),
-                security_level=ctx.get("security_level", "standard"),
-                worker_step=int(ctx.get("worker_step", 2)),
-                auto_advance_to_review=bool(ctx.get("auto_advance_to_review", True)),
-            )
+            return {"status": "blocked", "message": "Case creation is available only through the authenticated Genesis control-plane API."}
         if task == "case.advance":
-            return self.control_plane.advance_case(
-                ctx.get("case_id", ""),
-                target_stage=ctx.get("target_stage"),
-                override_decision=ctx.get("override_decision"),
-                worker_step=ctx.get("worker_step"),
-            )
+            return {"status": "blocked", "message": "Case progression is available only through the authenticated Genesis control-plane API."}
         if task == "case.approve_release":
-            return self.control_plane.approve_and_deploy_case(
-                ctx.get("case_id", ""),
-                human_approver=ctx.get("human_approver", "operator"),
-                release_scope=ctx.get("release_scope", "staged_canary"),
-                human_confirm=bool(ctx.get("human_confirm", True)),
-            )
+            return {"status": "blocked", "message": "Release approval is available only through the authenticated, hash-bound Genesis control-plane API."}
         if task == "case.rollback":
-            return self.control_plane.rollback_case(
-                ctx.get("case_id", ""),
-                reason=ctx.get("reason", "Operator triggered canary rollback"),
-            )
+            return {"status": "blocked", "message": "Case rollback is available only through the authenticated Genesis control-plane API."}
         if task == "case.list":
             return {"status": "complete", "cases": self.control_plane.list_cases()}
         if task == "case.get":

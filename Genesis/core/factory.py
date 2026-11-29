@@ -24,7 +24,11 @@ from __future__ import annotations
 import sys
 import time
 import uuid
+import os
+import shutil
+import tempfile
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any, Dict, List, Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -202,30 +206,48 @@ class AgentFactory:
             return {"status": "error",
                    "message": "human confirmation required to deploy a new agent (Book VI Part I)"}
         bp = self._blueprints[rec["blueprint_id"]]
-        repo = self.output_root / bp["name"]
-        repo.mkdir(parents=True, exist_ok=True)
-        for d in URS_DIRECTORIES:
-            (repo / d).mkdir(parents=True, exist_ok=True)
-            (repo / d / "__init__.py").write_text(f'"""{bp["name"]}.{d}"""\n', encoding="utf-8")
-        (repo / "__init__.py").write_text(f'"""{bp["name"]} (created by Genesis)."""\n', encoding="utf-8")
-        for rel, content in rec["synthesis_files"].items():
-            target = repo / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+        name = str(bp.get("name") or "")
+        if not name or name in {".", ".."} or any(ch in name for ch in "/\\:"):
+            return {"status": "rejected", "message": "Unsafe generated repository name."}
+        root = self.output_root.resolve()
+        repo = (root / name).resolve()
+        if not repo.is_relative_to(root):
+            return {"status": "rejected", "message": "Generated repository path escapes the configured workspace."}
+        if repo.exists() or self.registry.get(name):
+            return {"status": "blocked", "message": f"Repository or registry entry '{name}' already exists; Genesis will not overwrite it."}
 
-        entry = self.registry.register(bp["name"], rec["blueprint_id"],
-                                      rec["synthesis_files"], rec["certification"])
+        root.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".genesis-{name}-", dir=root))
+        try:
+            for folder in URS_DIRECTORIES:
+                package = staging / folder
+                package.mkdir(parents=True, exist_ok=True)
+                (package / "__init__.py").write_text(f'"""{name}.{folder}"""\n', encoding="utf-8")
+            (staging / "__init__.py").write_text(f'"""{name} (created by Genesis)."""\n', encoding="utf-8")
+            for rel, content in rec["synthesis_files"].items():
+                if not isinstance(rel, str) or not isinstance(content, str):
+                    raise ValueError("Generated repository files must be text path/content pairs.")
+                relative = PurePosixPath(rel.replace("\\", "/"))
+                target = (staging / Path(*relative.parts)).resolve()
+                if relative.is_absolute() or ".." in relative.parts or not target.is_relative_to(staging.resolve()):
+                    raise ValueError(f"Unsafe generated file path: {rel!r}.")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            # Same-volume directory rename makes the repository appear as a whole.
+            os.replace(staging, repo)
+            try:
+                entry = self.registry.register(name, rec["blueprint_id"],
+                                               rec["synthesis_files"], rec["certification"])
+            except Exception:
+                shutil.rmtree(repo, ignore_errors=True)
+                raise
+        except Exception as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            return {"status": "failed", "message": f"Repository materialization failed ({type(exc).__name__}); no partial agent folder was retained."}
+
         rec["deployed"] = True
         rec["awaiting_deploy_approval"] = False
         self._pending.pop(record_id, None)
-        if self.chronicle:
-            try:
-                self.chronicle.store_memory(content=f"Genesis deployed agent '{bp['name']}' v{entry['version']} "
-                                          f"for {bp['domain']} after certification + human approval.",
-                                    pillar="constitutional", domain="creation",
-                                    tags=["genesis", "agent_birth", bp["domain"]], source_repository="genesis")
-            except Exception:
-                pass  # aegis:allow-silent
         return {"status": "deployed", "path": str(repo), "version": entry["version"],
                "identity_id": entry["identity_id"]}
 
@@ -239,16 +261,12 @@ class AgentFactory:
                         "mission": bp["purpose"], "memory_namespace": bp["memory_namespace"],
                         "security_level": bp["security_level"]}}, "sender": "genesis"})
                 report = out.get("report", {})
-                return {"approved": report.get("status") in ("compliant", "warning"),
+                return {"approved": report.get("status") == "compliant",
                        "reason": f"Aegis: {report.get('status')} (score {report.get('score')})",
                        "report": report}
             except Exception as exc:
                 return {"approved": False, "reason": f"Aegis error: {exc}"}
-        checks = {"has_mission": bool(bp.get("purpose")), "has_caps": bool(bp.get("capabilities")),
-                 "has_channels": bool(bp.get("channels")), "has_ns": bool(bp.get("memory_namespace")),
-                 "no_circular": "genesis" not in bp.get("dependencies", [])}
-        failed = [k for k, v in checks.items() if not v]
-        return {"approved": not failed, "reason": "checks passed" if not failed else f"failed: {failed}"}
+        return {"approved": False, "reason": "Aegis unavailable; security approval cannot be inferred."}
 
     def stats(self) -> Dict[str, Any]:
         return {"blueprints": len(self._blueprints), "awaiting_approval": len(self._pending),

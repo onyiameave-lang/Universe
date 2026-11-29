@@ -18,6 +18,7 @@ Persists to disk. This is the constitutional memory of everything Genesis builds
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -60,20 +61,30 @@ class CreatedAgentRegistry:
     def _load(self) -> None:
         if self._path.exists():
             try:
-                self._agents = json.loads(self._path.read_text(encoding="utf-8"))
-            except Exception:
-                self._agents = {}
+                payload = json.loads(self._path.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Genesis agent registry must contain a JSON object.")
+                self._agents = payload
+            except Exception as exc:
+                raise RuntimeError("Genesis registry state is unreadable; refusing to replace it with an empty registry.") from exc
 
     def _persist(self) -> None:
+        tmp = self._path.with_name(f".{self._path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            self._path.write_text(json.dumps(self._agents, indent=2), encoding="utf-8")
+            tmp.write_text(json.dumps(self._agents, indent=2), encoding="utf-8")
+            os.replace(tmp, self._path)
         except Exception:
-            pass  # aegis:allow-silent
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def register(self, name: str, blueprint_id: str, files: Dict[str, str],
                 certification: Dict[str, Any], parent_version: Optional[int] = None) -> Dict[str, Any]:
         with self._lock:
             rec = self._agents.get(name)
+            previous = dict(rec) if rec else None
             version = (rec["version"] + 1) if rec else 1
             # snapshot files for rollback
             snap_dir = self.versions_dir / name / f"v{version}"
@@ -92,7 +103,14 @@ class CreatedAgentRegistry:
                 entry["history"] = rec.get("history", []) + [{"version": rec["version"],
                                                              "retired_at": time.time()}]
             self._agents[name] = entry
-            self._persist()
+            try:
+                self._persist()
+            except Exception:
+                if previous is None:
+                    self._agents.pop(name, None)
+                else:
+                    self._agents[name] = previous
+                raise
             return entry
 
     def get(self, name: str) -> Optional[Dict[str, Any]]:

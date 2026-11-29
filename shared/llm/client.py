@@ -360,6 +360,15 @@ class GeminiProvider(_Provider):
             "max_output_tokens": max_tokens,
             "system_instruction": system or None,
         }
+        # Genesis and other structured-JSON calls must reserve the output
+        # budget for the JSON payload. Gemini 2.5 Flash counts thinking tokens
+        # against max_output_tokens; its default reasoning can therefore end a
+        # short JSON response with MAX_TOKENS. JSON mode is deliberately
+        # restricted to complete_json() calls by its system instruction.
+        if "Respond with ONLY valid JSON." in (system or ""):
+            config["response_mime_type"] = "application/json"
+            if model_name.startswith("gemini-2.5-flash"):
+                config["thinking_config"] = {"thinking_budget": 0}
         contents = []
         for m in messages:
             role = "user" if m["role"] == "user" else "model"

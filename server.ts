@@ -27,6 +27,10 @@ import {
   PilotCandidateCode,
 } from "./src/server/oracleAdapter.ts";
 import { TraderStyleCode } from "./src/server/mtfDataEngine.ts";
+import { createGenesisRouter } from "./src/server/genesisRoutes.ts";
+import { registerAgentRoutes } from "./src/server/agentRoutes.ts";
+import { registerForgeRoutes } from "./src/server/forgeRoutes.ts";
+import { registerNexusRoutes } from "./src/server/nexusRoutes.ts";
 
 dotenv.config();
 
@@ -206,57 +210,6 @@ app.get("/api/status", (_req, res) => {
   });
 });
 
-app.get("/agents", (_req, res) => {
-  const list = Object.values(AGENT_MANIFESTS).map((m) => ({
-    id: m.id,
-    name: m.constitutional_name,
-    role: m.domain,
-    description: m.primary_mission,
-    status: "registered",
-    capabilities: m.capabilities,
-    write_scopes: m.channels,
-  }));
-  res.json({ agents: list, count: list.length });
-});
-
-app.get("/agents/:name/status", (req, res) => {
-  const name = req.params.name.toLowerCase();
-  const manifest = AGENT_MANIFESTS[name];
-  if (!manifest) {
-    return res.status(404).json({ error: `Unknown agent: ${name}` });
-  }
-  res.json({
-    agent: name,
-    name: manifest.constitutional_name,
-    role: manifest.domain,
-    status: "not_probed",
-    capabilities: manifest.capabilities,
-    write_scopes: manifest.channels,
-    timestamp: new Date().toISOString(),
-  });
-});
-
-app.get("/agents/:name/data", async (req, res) => {
-  const name = req.params.name.toLowerCase();
-  if (!AGENT_MANIFESTS[name]) {
-    return res.status(404).json({ error: `Unknown agent: ${name}` });
-  }
-  const broker = String(req.query.broker || "all").toLowerCase();
-  const pyRich = await runNexusCoordinationBridge({
-    action: "dashboard_data",
-    agent_id: name,
-    broker,
-  });
-  if (pyRich && pyRich.id) {
-    return res.json(pyRich);
-  }
-  return res.status(503).json({
-    id: name,
-    status: "unavailable",
-    error: `${name} dashboard evidence service did not respond; cached sample metrics are suppressed.`,
-  });
-});
-
 // ── 4. Chronicle Authoritative Storage & Constitutional Endpoints ────────────
 app.get("/api/chronicle/storage", (_req, res) => {
   const overview = chronicle.getChronicleOverview();
@@ -296,79 +249,6 @@ app.get("/internal/oracle/forge/incumbent", (req, res) => {
     incumbent,
     readiness,
   });
-});
-
-app.get("/api/forge/pilot/status", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "status", params: req.query || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", candidates: [], message: "Forge V2 service did not respond; no sample candidates were substituted." });
-});
-
-app.post("/api/forge/v2/discover", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "discover_v2", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 did not respond; training was not started." });
-});
-
-app.post("/api/forge/pilot/run", async (req, res) => {
-  const code = String(req.body?.candidate_code || "ALL").toUpperCase();
-  const styleMap: Record<string, string> = {
-    V2_SCALPING: "SCALPING", SCALPING: "SCALPING", SCALP_PRECISION: "SCALP_PRECISION",
-    V2_DAY_TRADING: "DAY_TRADING", DAY_TRADING: "DAY_TRADING", INTRADAY_CONTINUATION: "INTRADAY_CONTINUATION",
-    V2_SWING_TRADING: "SWING_TRADING", SWING_TRADING: "SWING_TRADING", SWING_PULLBACK: "SWING_PULLBACK",
-    V2_RANGE_SPECIALIST: "RANGE_SPECIALIST", RANGE_SPECIALIST: "RANGE_SPECIALIST", RANGE_MEAN_REVERSION: "RANGE_MEAN_REVERSION",
-  };
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "discover_v2", params: { ...req.body, strategy_family: styleMap[code] || req.body?.strategy_family || "ALL" } });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 did not respond; pilot evaluation was not started." });
-});
-
-app.post("/api/forge/candidates/:id/transition", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "transition_candidate", params: { ...req.body, candidate_id: req.params.id } });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Governed Forge service did not respond; candidate state was not changed." });
-});
-
-app.post("/api/forge/oracle/rollback", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "rollback_candidate", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Governed Forge service did not respond; rollback was not performed." });
-});
-
-app.post("/api/forge/oracle/outbox", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "flush_outbox", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge delivery acknowledgement is unavailable; no sync is reported." });
-});
-
-app.post("/api/forge/v2/retrain-from-feedback", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "surgical_retrain", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 did not respond; retraining was not started." });
-});
-
-app.get("/api/forge/v2/shadow/status", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "status", params: req.query || {} });
-  if (result && result.status !== "unavailable") return res.json({ ...result, shadow_runner_status: "Unavailable · no authoritative runner-status record is exposed" });
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 status service did not respond." });
-});
-
-app.post("/api/forge/v2/shadow/run", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "shadow_run", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 did not respond; shadow evaluation was not started." });
-});
-
-app.post("/api/forge/cost-profile", async (req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "register_cost_profile", params: req.body || {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Cost profile service did not respond; no assumptions were stored." });
-});
-
-app.post("/api/forge/catalog/sync", async (_req, res) => {
-  const result = await runNexusCoordinationBridge({ action: "forge_action", forge_action: "sync_catalog", params: {} });
-  if (result && result.status !== "unavailable") return res.json(result);
-  return res.status(503).json({ status: "unavailable", message: "Forge V2 did not respond; catalog sync was not reported." });
 });
 
 // ── 6. Agent & Ecosystem Chat (Grounded in Chronicle State + Python Atlas V2) ──
@@ -579,6 +459,16 @@ function runNexusCoordinationBridge(payload: Record<string, any>): Promise<any> 
     child.stdin.end();
   });
 }
+
+registerAgentRoutes(app, {
+  manifests: AGENT_MANIFESTS,
+  runDashboardBridge: runNexusCoordinationBridge,
+});
+
+registerForgeRoutes(app, runNexusCoordinationBridge);
+registerNexusRoutes(app, runNexusCoordinationBridge, (query, reply, trace) => {
+  appendChatHistoryLog("nexus", query, "dag_coordinate", reply, trace);
+});
 
 // ── Hybrid Dual-LLM Layer: Cloud Gemini (gemini-4-hydrogen) + Free Local Ollama ──
 const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
@@ -1139,149 +1029,8 @@ app.get("/api/pulse/social", async (_req, res) => {
   res.json({ status: pyRich.status || "unavailable", posts: pyRich.social_posts || pyRich.social_posts_feed || [] });
 });
 
-// ── Interactive Chronicle, Aegis & Genesis Specialist Action Route ──
-app.post("/api/specialist/action", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "specialist_action",
-    params: req.body || {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Specialist action service did not respond." });
-  res.json(data);
-});
-
-// ── Genesis Durable Control-Plane Routes (/api/genesis/*) ──
-app.get("/api/genesis/cases", async (_req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "dashboard_data",
-    agent_id: "genesis",
-    broker: "all",
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Genesis control-plane service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/genesis/cases/open", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "specialist_action",
-    params: {
-      agent: "genesis",
-      action: "open_case",
-      payload: req.body || {},
-    },
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Genesis control-plane service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/genesis/cases/:case_id/advance", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "specialist_action",
-    params: {
-      agent: "genesis",
-      action: "advance_case",
-      payload: { ...(req.body || {}), case_id: req.params.case_id },
-    },
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Genesis control-plane service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/genesis/cases/:case_id/approve", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "specialist_action",
-    params: {
-      agent: "genesis",
-      action: "approve_release",
-      payload: { ...(req.body || {}), case_id: req.params.case_id },
-    },
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Genesis control-plane service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/genesis/cases/:case_id/rollback", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "specialist_action",
-    params: {
-      agent: "genesis",
-      action: "rollback_case",
-      payload: { ...(req.body || {}), case_id: req.params.case_id },
-    },
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Genesis control-plane service did not respond." });
-  res.json(data);
-});
-
-// ── Interactive Plain-English Forge Training Routes (Missing V2 Endpoints) ──
-app.get("/api/forge/pilot/status", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "status",
-    params: req.query || {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", candidates: [], message: "Forge V2 service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/forge/v2/retrain", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "surgical_retrain",
-    params: req.body || {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge retraining service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/forge/candidate/transition", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "transition_candidate",
-    params: req.body || {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge transition service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/forge/candidate/rollback", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "rollback_candidate",
-    params: req.body || {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge rollback service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/forge/v1-catalog/sync", async (_req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "sync_catalog",
-    params: {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge catalog service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/forge/outbox/flush", async (_req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "flush_outbox",
-    params: {},
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge outbox service did not respond." });
-  res.json(data);
-});
-
-app.get("/api/forge/candidate/:id", async (req, res) => {
-  const data = await runNexusCoordinationBridge({
-    action: "forge_action",
-    forge_action: "get_candidate",
-    params: { candidate_id: req.params.id },
-  });
-  if (!data || data.status === "unavailable") return res.status(503).json(data || { status: "unavailable", message: "Forge candidate service did not respond." });
-  res.json(data);
-});
+// Genesis routes are isolated in their own module and use the live V2 API's agent instance.
+app.use("/api/genesis", createGenesisRouter());
 
 app.get("/api/llm/status", async (req, res) => {
   const force = req.query.refresh === "true";
@@ -1320,58 +1069,6 @@ app.post("/api/llm/understand", async (req, res) => {
     reply: trace?.human_synthesis || "",
     llm_layer: await getDualLlmStatus(),
   });
-});
-
-// ── Live Institutional Nexus Coordination API (/api/nexus/*) ──
-app.get("/api/nexus/status", async (_req, res) => {
-  const status = await runNexusCoordinationBridge({ action: "status" });
-  if (status) return res.json(status);
-  return res.status(503).json({ status: "unavailable", message: "Nexus runtime health could not be queried." });
-});
-
-app.get("/api/nexus/traces", async (req, res) => {
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 12)));
-  const data = await runNexusCoordinationBridge({ action: "traces", limit });
-  if (!data) return res.status(503).json({ status: "unavailable", traces: [], message: "Nexus trace service did not respond." });
-  res.json(data);
-});
-
-app.get("/api/nexus/memory-matrix", async (req, res) => {
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 12)));
-  const data = await runNexusCoordinationBridge({
-    action: "memory_matrix",
-    limit,
-  });
-  if (!data) return res.status(503).json({ status: "unavailable", message: "Chronicle collective-memory service did not respond." });
-  res.json(data);
-});
-
-app.post("/api/nexus/coordinate", async (req, res) => {
-  const query =
-    req.body?.query ||
-    req.body?.message ||
-    "Coordinate ecosystem status across all specialist desks";
-  const userId = String(req.body?.user_id || "operator");
-  const targetAgent = String(req.body?.target_agent || "nexus");
-  const trace = await runNexusCoordinationBridge({
-    action: "coordinate",
-    query,
-    user_id: userId,
-    target_agent: targetAgent,
-  });
-  if (trace && trace.human_synthesis) {
-    appendChatHistoryLog("nexus", query, "dag_coordinate", trace.human_synthesis, trace);
-    return res.json({
-      status: "complete",
-      agent: "nexus",
-      reply: trace.human_synthesis,
-      response: trace.human_synthesis,
-      trace,
-      referrals: trace.referrals || [],
-      timestamp: new Date().toISOString(),
-    });
-  }
-  return res.status(503).json({ status: "unavailable", agent: "nexus", message: "Nexus could not coordinate because its evidence service did not respond; no canned synthesis was substituted." });
 });
 
 app.post("/agents/:name/chat", async (req, res) => {

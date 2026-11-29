@@ -223,6 +223,9 @@ class CTraderBroker:
         self._positions_cache: Dict[int, Dict[str, Any]] = {}
         self._positions_last_refresh_ok = False
         self._cache_lock = threading.Lock()
+        self._positions_reconcile_condition = threading.Condition()
+        self._positions_reconcile_inflight = False
+        self._positions_reconcile_generation = 0
         self._constraints_lock = threading.Lock()
 
         # clientMsgId -> {"event": threading.Event, "result": [payload_or_None]}
@@ -397,8 +400,12 @@ class CTraderBroker:
                 slot["result"][0] = payload
                 slot["event"].set()
 
-        # Keep our local position cache current on every execution/reconcile.
-        self._update_cache_from_payload(payload)
+        # Position snapshots are applied only by positions() after a correlated
+        # successful response. A late reconcile response must not append stale
+        # positions after a newer snapshot has already replaced the cache.
+        payload_name = getattr(getattr(payload, "DESCRIPTOR", None), "name", "")
+        if payload_name != "ProtoOAReconcileRes":
+            self._update_cache_from_payload(payload)
         # Live quote events are not correlated to the subscribe request's
         # clientMsgId. Route them separately to the waiting symbol snapshot.
         symbol_id = getattr(payload, "symbolId", None)
@@ -973,21 +980,63 @@ class CTraderBroker:
 
     def positions(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Refresh from the server via ProtoOAReconcileReq, then return the
-        (possibly symbol-filtered) cache -- mirrors MT5Broker.positions()."""
+        (possibly symbol-filtered) cache -- mirrors MT5Broker.positions().
+
+        Concurrent callers share one in-flight broker request. Reconcile is a
+        read-only, idempotent request, so a single bounded retry is safe after
+        a timeout; callers never infer that a stale cache is authoritative.
+        """
         try:
             from ctrader_open_api.messages.OpenApiMessages_pb2 import ProtoOAReconcileReq
         except ImportError:
             self._positions_last_refresh_ok = False
             return list(self._positions_cache.values())
 
-        req = ProtoOAReconcileReq()
-        req.ctidTraderAccountId = self._account_id
-        payload = self._send_and_wait(req)
-        self._positions_last_refresh_ok = payload is not None
-        if payload is not None:
-            with self._cache_lock:
-                self._positions_cache.clear()
-            self._update_cache_from_payload(payload)
+        retry_count = 1
+        condition = self._positions_reconcile_condition
+        with condition:
+            if self._positions_reconcile_inflight:
+                observed_generation = self._positions_reconcile_generation
+                max_wait = _DEFAULT_TIMEOUT_SEC * (retry_count + 1) + 2.0
+                deadline = time.monotonic() + max_wait
+                while (self._positions_reconcile_generation == observed_generation
+                       and time.monotonic() < deadline):
+                    condition.wait(timeout=max(0.0, deadline - time.monotonic()))
+                if self._positions_reconcile_generation == observed_generation:
+                    # The active owner did not finish within its bounded budget.
+                    # Leave the last snapshot intact but explicitly untrusted.
+                    self._positions_last_refresh_ok = False
+                payload = None
+            else:
+                self._positions_reconcile_inflight = True
+                payload = False  # this caller owns the request sequence
+
+        if payload is False:
+            confirmed = None
+            try:
+                for attempt in range(retry_count + 1):
+                    if attempt:
+                        log.warning("cTrader: retrying timed-out position reconciliation once")
+                        time.sleep(0.25)
+                    try:
+                        req = ProtoOAReconcileReq()
+                        req.ctidTraderAccountId = self._account_id
+                        confirmed = self._send_and_wait(req, timeout=_DEFAULT_TIMEOUT_SEC)
+                    except Exception as exc:
+                        log.warning("cTrader: position reconciliation request failed (%s)",
+                                    type(exc).__name__)
+                        confirmed = None
+                    if confirmed is not None:
+                        with self._cache_lock:
+                            self._positions_cache.clear()
+                        self._update_cache_from_payload(confirmed)
+                        break
+            finally:
+                with condition:
+                    self._positions_last_refresh_ok = confirmed is not None
+                    self._positions_reconcile_generation += 1
+                    self._positions_reconcile_inflight = False
+                    condition.notify_all()
 
         with self._cache_lock:
             result = list(self._positions_cache.values())
