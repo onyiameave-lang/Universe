@@ -1141,6 +1141,7 @@ class CTraderDemoTrader:
             return summary
         open_positions = []
         real_position_count = 0
+        position_snapshot_verified = not self.broker.status.connected
         active_shadow_symbols = set()
         if self.broker.status.connected:
             try:
@@ -1149,17 +1150,25 @@ class CTraderDemoTrader:
             except Exception as exc:
                 log.warning("Could not refresh open positions for scan: %s", exc)
                 summary["errors"] += 1
-                return summary
-            if not getattr(self.broker, "_positions_last_refresh_ok", True):
-                log.warning("cTrader position reconciliation failed; skipping new-entry scan")
+            else:
+                position_snapshot_verified = getattr(
+                    self.broker, "_positions_last_refresh_ok", True
+                )
+            if not position_snapshot_verified:
+                # Keep discovering setups across the full watchlist, but do not
+                # submit broker orders from an unverified open-position book.
+                # The last known snapshot is retained only to avoid shadowing a
+                # position that was already visible before reconciliation failed.
+                log.warning("cTrader position reconciliation unavailable; continuing signal scan "
+                            "in no-order mode until a fresh snapshot is confirmed")
                 summary["errors"] += 1
-                return summary
-            self._observe_broker_positions(open_positions)
-            self._sync_risk_positions_from_broker(open_positions)
-            # This cycle starts at the beginning of a fresh full-symbol scan.
-            self._capacity_release_event.clear()
-            self._persist_dashboard_snapshot(positions=open_positions)
-            self._schedule_dashboard_history_refresh()
+            else:
+                self._observe_broker_positions(open_positions)
+                self._sync_risk_positions_from_broker(open_positions)
+                # This cycle starts at the beginning of a fresh full-symbol scan.
+                self._capacity_release_event.clear()
+                self._persist_dashboard_snapshot(positions=open_positions)
+                self._schedule_dashboard_history_refresh()
         try:
             pending_shadow = self.oracle.decision_ledger.unentered_trades_pending_replay(
                 max_items=5000, shadow_only=True)
@@ -1182,28 +1191,33 @@ class CTraderDemoTrader:
             # A close can happen while a long symbol scan is in progress. Refresh
             # at the next symbol boundary rather than reusing the count captured
             # at cycle start for the rest of the scan.
-            if self._capacity_release_event.is_set() and self.broker.status.connected:
+            if (self._capacity_release_event.is_set() and self.broker.status.connected
+                    and position_snapshot_verified):
                 try:
                     refreshed_positions = self.broker.positions()
                 except Exception as exc:
                     log.warning("Could not refresh positions after a close: %s", exc)
                     summary["errors"] += 1
-                    return summary
-                if not getattr(self.broker, "_positions_last_refresh_ok", True):
-                    log.warning("Position refresh after close was not confirmed; stopping new-entry scan")
-                    summary["errors"] += 1
-                    return summary
-                previous_count = real_position_count
-                open_positions = refreshed_positions
-                real_position_count = len(open_positions)
-                self._observe_broker_positions(open_positions)
-                self._sync_risk_positions_from_broker(open_positions)
                 self._capacity_release_event.clear()
-                if real_position_count < previous_count:
-                    summary["capacity_released"] = True
-                    log.info("cTrader slot released during scan: %d/%d open positions",
-                             real_position_count, self.max_trades)
-                self._persist_dashboard_snapshot(positions=open_positions)
+                else:
+                    refreshed_ok = getattr(self.broker, "_positions_last_refresh_ok", True)
+                    self._capacity_release_event.clear()
+                    if not refreshed_ok:
+                        position_snapshot_verified = False
+                        summary["errors"] += 1
+                        log.warning("Position refresh after a close was not confirmed; "
+                                    "continuing discovery with broker orders disabled")
+                    else:
+                        previous_count = real_position_count
+                        open_positions = refreshed_positions
+                        real_position_count = len(open_positions)
+                        self._observe_broker_positions(open_positions)
+                        self._sync_risk_positions_from_broker(open_positions)
+                        if real_position_count < previous_count:
+                            summary["capacity_released"] = True
+                            log.info("cTrader slot released during scan: %d/%d open positions",
+                                     real_position_count, self.max_trades)
+                        self._persist_dashboard_snapshot(positions=open_positions)
             broker_sym = self._sym_mapper.translate(symbol)
             if broker_sym is None:
                 print(f"[{symbol}] UNMAPPED — add BROKER_SYMBOL_MAP={symbol}:<name> to .env")
@@ -1240,12 +1254,14 @@ class CTraderDemoTrader:
                 print(f"[{symbol}->{broker_sym}] SKIP trading disabled by cTrader")
                 summary["market_closed"] += 1
                 continue
-            capacity_full = real_position_count >= self.max_trades
+            capacity_full = (position_snapshot_verified
+                             and real_position_count >= self.max_trades)
             if capacity_full and not self.shadow_mode and not self.signal_only:
                 log.info("[%s] new entry skipped; configured cTrader position limit reached", symbol)
                 summary["holds"] += 1
                 continue
-            if capacity_full and symbol in active_shadow_symbols:
+            if ((capacity_full or not position_snapshot_verified)
+                    and symbol in active_shadow_symbols):
                 log.info("[%s] duplicate shadow setup skipped; an unresolved shadow position already exists", symbol)
                 summary["holds"] += 1
                 continue
@@ -1396,7 +1412,25 @@ class CTraderDemoTrader:
                          symbol, broker_sym, plan.get("direction"), row["conf_str"], delivery)
                 if not self.telegram.enabled:
                     print(alert)
-        elif candidate_queue and self.broker.status.connected:
+        elif (candidate_queue and self.broker.status.connected
+              and not position_snapshot_verified):
+            for row in candidate_queue:
+                symbol, broker_sym = row["symbol"], row["broker_symbol"]
+                if self.shadow_mode:
+                    reason = "cTrader open-position snapshot is unverified; broker order withheld"
+                    print(f"[{symbol}->{broker_sym}] SHADOW ({reason}) direction="
+                          f"{row['plan']['direction']} {row['conf_str']}; no cTrader order sent")
+                    self._record_shadow_proposal(
+                        symbol, broker_sym, row["signal"], row["market_state"],
+                        reason_code="position_reconciliation_unavailable", reason=reason,
+                    )
+                    active_shadow_symbols.add(symbol)
+                    summary["shadowed"] += 1
+                else:
+                    print(f"[{symbol}->{broker_sym}] HOLD — reconciliation unavailable; "
+                          "continuing scan without broker orders")
+                    summary["holds"] += 1
+        elif candidate_queue and self.broker.status.connected and position_snapshot_verified:
             try:
                 # Refresh once after scoring, so externally opened/closed
                 # positions during the scan cannot make the slot count stale.
@@ -1411,6 +1445,30 @@ class CTraderDemoTrader:
             except Exception as exc:
                 log.warning("Cannot rank-to-execution safely without a fresh position snapshot: %s", exc)
                 summary["errors"] += 1
+                position_snapshot_verified = False
+            if not getattr(self.broker, "_positions_last_refresh_ok", True):
+                log.warning("Final cTrader position snapshot was not confirmed; "
+                            "withholding broker orders and preserving symbol discoveries")
+                summary["errors"] += 1
+                position_snapshot_verified = False
+
+            if not position_snapshot_verified:
+                for row in candidate_queue:
+                    symbol, broker_sym = row["symbol"], row["broker_symbol"]
+                    if self.shadow_mode:
+                        reason = "final cTrader position snapshot unverified; broker order withheld"
+                        self._record_shadow_proposal(
+                            symbol, broker_sym, row["signal"], row["market_state"],
+                            reason_code="position_reconciliation_unavailable", reason=reason,
+                        )
+                        active_shadow_symbols.add(symbol)
+                        summary["shadowed"] += 1
+                        print(f"[{symbol}->{broker_sym}] SHADOW ({reason}); no order sent")
+                    else:
+                        summary["holds"] += 1
+                        print(f"[{symbol}->{broker_sym}] HOLD — position snapshot unverified")
+
+            if not position_snapshot_verified:
                 candidate_queue = []
 
             available_slots = max(0, self.max_trades - real_position_count)

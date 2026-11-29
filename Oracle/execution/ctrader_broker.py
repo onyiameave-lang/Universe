@@ -982,9 +982,9 @@ class CTraderBroker:
         """Refresh from the server via ProtoOAReconcileReq, then return the
         (possibly symbol-filtered) cache -- mirrors MT5Broker.positions().
 
-        Concurrent callers share one in-flight broker request. Reconcile is a
-        read-only, idempotent request, so a single bounded retry is safe after
-        a timeout; callers never infer that a stale cache is authoritative.
+        Concurrent callers share one in-flight broker request. A timed-out
+        reconciliation is not retried inline: the next CTM/scan pass can try
+        again, while the current symbol scan remains bounded and responsive.
         """
         try:
             from ctrader_open_api.messages.OpenApiMessages_pb2 import ProtoOAReconcileReq
@@ -992,7 +992,7 @@ class CTraderBroker:
             self._positions_last_refresh_ok = False
             return list(self._positions_cache.values())
 
-        retry_count = 1
+        retry_count = 0
         condition = self._positions_reconcile_condition
         with condition:
             if self._positions_reconcile_inflight:
@@ -1014,10 +1014,7 @@ class CTraderBroker:
         if payload is False:
             confirmed = None
             try:
-                for attempt in range(retry_count + 1):
-                    if attempt:
-                        log.warning("cTrader: retrying timed-out position reconciliation once")
-                        time.sleep(0.25)
+                for _attempt in range(retry_count + 1):
                     try:
                         req = ProtoOAReconcileReq()
                         req.ctidTraderAccountId = self._account_id
