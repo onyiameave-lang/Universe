@@ -1198,7 +1198,8 @@ class CTraderDemoTrader:
                 except Exception as exc:
                     log.warning("Could not refresh positions after a close: %s", exc)
                     summary["errors"] += 1
-                self._capacity_release_event.clear()
+                    position_snapshot_verified = False
+                    self._capacity_release_event.clear()
                 else:
                     refreshed_ok = getattr(self.broker, "_positions_last_refresh_ok", True)
                     self._capacity_release_event.clear()
