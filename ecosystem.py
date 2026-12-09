@@ -29,6 +29,7 @@ REPO_MAP = {
     "atlas": ("Atlas", "agents/research_agent.py", "AtlasAgent"),
     "forge": ("Forge", "agents/training_agent.py", "ForgeAgent"),
     "genesis": ("Genesis", "agents/creator_agent.py", "GenesisAgent"),
+    "coding_agent": ("Veraxis", "agents/coding_agent.py", "Veraxis"),
     "aegis": ("Aegis", "agents/auditor_agent.py", "AegisAgent")
 }
 
@@ -90,7 +91,7 @@ def main():
     print("  AI ECOSYSTEM - booting the civilization")
     print("=" * 64)
 
-    BOOT_ORDER = ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "genesis", "oracle"]
+    BOOT_ORDER = ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "coding_agent", "genesis", "oracle"]
     agents = {}
     chronicle = None
 
@@ -115,6 +116,9 @@ def main():
                     atlas_client=agents.get("atlas"),
                     forge_client=agents.get("forge"),
                 )
+            elif name == "coding_agent":
+                inst = C(chronicle_client=chronicle, atlas_client=agents.get("atlas"),
+                         forge_client=agents.get("forge"), aegis_client=agents.get("aegis"))
             else:
                 # Generic case for most agents
                 try:

@@ -21,6 +21,7 @@ by stages III-IV and returns them in hybrid-score order.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -77,6 +78,9 @@ class RetrievalEngine:
         # FIX-HYBRID-01: instantiate HybridRetriever over current store records.
         # Converts MemoryRecord objects to plain dicts for the retriever.
         self._hybrid: Optional[HybridRetriever] = None
+        self._hybrid_refresh_event = threading.Event()
+        self._hybrid_refresh_worker_lock = threading.Lock()
+        self._hybrid_refresh_worker: Optional[threading.Thread] = None
         if _HYBRID_AVAILABLE and HybridRetriever is not None:
             try:
                 self._hybrid = HybridRetriever(
@@ -85,7 +89,7 @@ class RetrievalEngine:
                 # FIX-HYBRID-01: register refresh callback with the store so
                 # add() / update() / archive() automatically invalidate the
                 # SBERT embedding cache without callers needing to know.
-                self.store._hybrid_notify = self._refresh_hybrid
+                self.store._hybrid_notify = self._schedule_hybrid_refresh
                 log.info("[chronicle.retrieval] HybridRetriever initialised "
                          "(%d records)", len(self.store.all()))
             except Exception as exc:
@@ -126,6 +130,24 @@ class RetrievalEngine:
                 self._hybrid.update_records(self._records_as_dicts())
             except Exception as exc:
                 log.debug("[chronicle.retrieval] hybrid refresh failed: %s", exc)
+
+    def _schedule_hybrid_refresh(self) -> None:
+        """Coalesce index refreshes away from Chronicle's memory-write path."""
+        self._hybrid_refresh_event.set()
+        with self._hybrid_refresh_worker_lock:
+            if self._hybrid_refresh_worker is not None and self._hybrid_refresh_worker.is_alive():
+                return
+            self._hybrid_refresh_worker = threading.Thread(
+                target=self._run_hybrid_refresh,
+                name="chronicle-hybrid-refresh",
+                daemon=True,
+            )
+            self._hybrid_refresh_worker.start()
+
+    def _run_hybrid_refresh(self) -> None:
+        while self._hybrid_refresh_event.wait():
+            self._hybrid_refresh_event.clear()
+            self._refresh_hybrid()
 
     # ------------------------------------------------------------------
     # Main retrieve() — five-stage pipeline, unchanged interface

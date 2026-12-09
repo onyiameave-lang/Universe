@@ -178,6 +178,11 @@ class ChronicleAgent(BaseAgent):
                 "confidence": record.confidence, "summary": summary,
                 "validation": validate_memory(record)}
 
+    def get_memory(self, memory_id: str) -> Optional[Dict[str, Any]]:
+        """Read one exact durable memory record by ID without semantic search."""
+        record = self.store.get(str(memory_id or ""))
+        return record.to_dict() if record is not None else None
+
     def _autolink(self, record: MemoryRecord) -> None:
         try:
             for rec, sim in self.store.search(record.embedding, top_k=3, domain=record.domain):

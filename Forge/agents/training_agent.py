@@ -146,6 +146,8 @@ class ForgeAgent(BaseAgent):
                     "oracle.strategy.demo_outcome", "oracle.decision.observation",
                     "oracle.trader.heartbeat",
                     "oracle.cost.observations",
+                    "coding_agent.validation.review", "coding_agent.patch.outcome",
+                    "coding_agent.evaluation.suite.register", "coding_agent.evaluation.compare",
                     "hypothesis.add", "hypothesis.list",
                     # Universal Training Institution (§26)
                     "training.request.submit", "training.request.status",
@@ -688,6 +690,18 @@ class ForgeAgent(BaseAgent):
         if task == "genesis.candidate.evaluate":
             from Forge.core.genesis_candidate_review import evaluate_genesis_candidate
             return evaluate_genesis_candidate(ctx)
+        if task == "coding_agent.validation.review":
+            from Forge.core.veraxis_validation_review import review_veraxis_validation
+            return review_veraxis_validation(ctx)
+        if task == "coding_agent.patch.outcome":
+            from Forge.core.veraxis_outcome import record_veraxis_outcome
+            return record_veraxis_outcome(ctx, self.chronicle)
+        if task == "coding_agent.evaluation.suite.register":
+            from Forge.core.veraxis_evaluation import register_veraxis_suite
+            return register_veraxis_suite(ctx, self.chronicle)
+        if task == "coding_agent.evaluation.compare":
+            from Forge.core.veraxis_evaluation import compare_veraxis_policies
+            return compare_veraxis_policies(ctx, self.chronicle)
         if task == "oracle.improvement.request":
             return self.oracle_improvement.request(ctx.get("request", {}))
         if task == "oracle.ablation.select":

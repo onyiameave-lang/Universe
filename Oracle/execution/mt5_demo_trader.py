@@ -758,11 +758,11 @@ class DemoTrader:
             if price is None:
                 continue
 
-            news_assessment = assess_news_impact(self.sentinel, symbol)
+            news_assessment = assess_news_impact(self.sentinel, symbol, cache_only=True)
             if news_assessment.level != "none":
                 log.info("[%s] news impact: %s — %s", symbol, news_assessment.level,
                          news_assessment.reason)
-            social_assessment = assess_social_risk(self.pulse, symbol)
+            social_assessment = assess_social_risk(self.pulse, symbol, cache_only=True)
             if social_assessment.level != "none":
                 log.info("[%s] social risk: %s — %s", symbol, social_assessment.level,
                          social_assessment.reason)

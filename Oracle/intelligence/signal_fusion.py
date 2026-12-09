@@ -81,7 +81,14 @@ class SignalFusion:
                     "evidence_state": "degraded", "note": "sentinel unavailable"}
         try:
             trading_snapshot = getattr(self.sentinel, "trading_sentiment_for", None)
-            s = trading_snapshot(symbol) if callable(trading_snapshot) else self.sentinel.sentiment_for(symbol)
+            if not callable(trading_snapshot):
+                # A general sentiment call may start network collection and
+                # block a trading proposal. Missing cache access is degraded
+                # evidence; acquisition belongs to Sentinel's background path.
+                return {"direction": 0.0, "confidence": 0.0,
+                        "evidence_state": "degraded",
+                        "note": "Sentinel has no cache-only trading snapshot API"}
+            s = trading_snapshot(symbol)
             return {"direction": s.get("sentiment", 0.0),
                    "confidence": s.get("confidence", 0.0),
                    "evidence_state": s.get("evidence_state", "unknown"),
@@ -101,7 +108,11 @@ class SignalFusion:
                     "evidence_state": "degraded", "note": "pulse unavailable"}
         try:
             trading_snapshot = getattr(self.pulse, "trading_sentiment_for", None)
-            s = trading_snapshot(symbol) if callable(trading_snapshot) else self.pulse.sentiment_for(symbol)
+            if not callable(trading_snapshot):
+                return {"direction": 0.0, "confidence": 0.0,
+                        "evidence_state": "degraded",
+                        "note": "Pulse has no cache-only trading snapshot API"}
+            s = trading_snapshot(symbol)
             conf = s.get("confidence", 0.0)
             # a manipulation warning slashes social confidence
             if s.get("manipulation_warning"):

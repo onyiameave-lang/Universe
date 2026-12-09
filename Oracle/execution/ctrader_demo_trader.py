@@ -55,6 +55,7 @@ import sys
 import time
 import threading
 import concurrent.futures as _cf
+import traceback
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -353,6 +354,14 @@ def _call_with_timeout(fn, timeout_sec: float, *, work_key=None,
             reason_out.append("deadline_exceeded")
         log.warning("Oracle proposal exceeded %.1fs for %s; daemon worker remains active",
                     timeout_sec, work_key[-1] if isinstance(work_key, tuple) else work_key)
+        # Threads cannot be safely killed. Capture the actual blocked stack so
+        # operators can distinguish a broker wait, agent call, disk lock, or
+        # CPU-heavy stage on the next timeout instead of increasing limits blind.
+        frame = sys._current_frames().get(worker.ident) if worker.ident is not None else None
+        if frame is not None:
+            log.error("Oracle timed-out proposal stack (%s):\n%s",
+                      work_key[-1] if isinstance(work_key, tuple) else work_key,
+                      "".join(traceback.format_stack(frame)))
         return None, True
     except Exception:
         raise
@@ -960,8 +969,12 @@ class CTraderDemoTrader:
             current_atr = sig.get("atr")
             if price is None:
                 continue
-            news_assessment = assess_news_impact(self.sentinel, symbol)
-            social_assessment = assess_social_risk(self.pulse, symbol)
+            # Position management runs on a tight loop. Re-querying Sentinel
+            # and Pulse through their full agent APIs here triggered collectors
+            # once per position and could stall the manager; use their shared
+            # cached trading snapshots only.
+            news_assessment = assess_news_impact(self.sentinel, symbol, cache_only=True)
+            social_assessment = assess_social_risk(self.pulse, symbol, cache_only=True)
             snap = MarketSnapshot(price=float(price), confidence=float(confidence),
                                    regime=regime, news_impact=news_assessment.level,
                                    social_risk=social_assessment.level, atr=current_atr)

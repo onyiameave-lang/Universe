@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 router = APIRouter(tags=["Agent dashboards"])
 UNIVERSE_AGENT_NAMES = (
     "nexus", "oracle", "atlas", "sentinel", "pulse", "forge", "aegis", "chronicle", "genesis",
+    "coding_agent",
 )
 
 
@@ -33,6 +34,9 @@ async def list_agents(request: Request) -> list[Dict[str, Any]]:
             continue
         seen.add(name_low)
         data = await run_in_threadpool(builder, name_low)
+        if name_low == "coding_agent":
+            data["name"] = "Veraxis"
+            data["display_name"] = "Veraxis"
         results.append({
             "id": data.get("id", name_low),
             "name": data.get("name", name_low.title()),

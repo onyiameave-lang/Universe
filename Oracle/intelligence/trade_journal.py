@@ -7,9 +7,8 @@ already has real reasons computed (risk.evaluate()'s rejection list,
 News/Social Intelligence's level+reason, entry_streams' per-source
 breakdown) but none of it was being kept anywhere reviewable; it only
 ever appeared in transient log lines. This module makes that reviewable:
-every decision gets written to Chronicle as a human-readable episodic
-memory, and entries get linked back to their eventual outcome (win/loss)
-once the trade closes.
+every decision is written first to a local append-only journal, then mirrored
+asynchronously to Chronicle. Entries link to their eventual outcome.
 
 Design
 ------
@@ -19,44 +18,163 @@ shared `journal_id` tag rather than editing the original. Chronicle's own
 autolink/search can then reconstruct the pair (or a caller can
 `memory.search` by the journal_id tag directly).
 
-Matches the existing dual-interface Chronicle-write convention already
-used in oracle_agent.py's `_preserve()` (a `.store()` method if present,
-else `.act("memory.store", ...)`), rather than inventing a new one.
+Chronicle mirroring uses stable memory IDs and disables autolinking for
+these events. A journal write must not run a full vector-store search on
+Oracle's trade-decision thread.
 
-Fails silently (logs a debug line, never raises) if no Chronicle client
-is available -- journaling is an observability aid, not something that
-should ever be able to block a real trade decision.
+If Chronicle is unavailable, the local journal remains available and the
+trade decision continues. Chronicle retries pending outbox records in the
+background.
 """
 from __future__ import annotations
 
 import logging
+import json
+import os
+import tempfile
+import threading
 import time
+import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("oracle.trade_journal")
 
 
 class TradeJournal:
-    def __init__(self, chronicle_client=None):
+    def __init__(self, chronicle_client=None, storage_path=None):
         self.chronicle = chronicle_client
+        self.path = Path(storage_path) if storage_path else (
+            Path(__file__).resolve().parents[1] / "memory" / "trade_journal.jsonl"
+        )
+        self.outbox_path = self.path.with_name("trade_journal_chronicle_outbox.jsonl")
+        self._lock = threading.RLock()
+        self._worker_lock = threading.Lock()
+        self._worker: Optional[threading.Thread] = None
+        if self.chronicle is not None and self.outbox_path.exists():
+            self._start_worker()
 
-    # -- internal: matches oracle_agent.py's _preserve() convention exactly --
+    # -- local journal + asynchronous Chronicle mirror ---------------------
 
     def _write(self, content: str, summary: str, tags: List[str]) -> None:
-        if self.chronicle is None:
-            return
+        event_id = uuid.uuid4().hex
+        entry = {
+            "event_id": event_id,
+            "timestamp": time.time(),
+            "content": content,
+            "summary": summary,
+            "tags": tags,
+        }
         try:
-            store_fn = getattr(self.chronicle, "store", None)
-            if callable(store_fn):
-                store_fn(content=content, memory_type="episodic", domain="trade_journal",
-                          summary=summary, tags=tags, source="trade_journal")
-            elif hasattr(self.chronicle, "act"):
-                self.chronicle.act("memory.store", {
-                    "content": content, "pillar": "episodic", "domain": "trade_journal",
-                    "summary": summary, "tags": tags, "_sender": "trade_journal",
-                })
+            line = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+            with self._lock:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+                    fh.flush()
+                if self.chronicle is not None:
+                    with self.outbox_path.open("a", encoding="utf-8") as fh:
+                        fh.write(line + "\n")
+                        fh.flush()
+                        os.fsync(fh.fileno())
+            if self.chronicle is not None:
+                self._start_worker()
         except Exception as exc:
-            log.debug("trade journal write failed: %s", exc)
+            log.error("Trade journal local/outbox write failed: %s", exc, exc_info=True)
+
+    def _start_worker(self) -> None:
+        with self._worker_lock:
+            if self._worker is not None and self._worker.is_alive():
+                return
+            self._worker = threading.Thread(
+                target=self._drain_outbox, name="oracle-trade-journal-chronicle-sync",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def _read_outbox(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            try:
+                lines = self.outbox_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return []
+        entries = []
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                log.error("Invalid JSON in trade journal Chronicle outbox")
+                continue
+            if isinstance(item, dict) and item.get("event_id"):
+                entries.append(item)
+        return entries
+
+    def _ack_outbox(self, event_ids: set[str]) -> None:
+        if not event_ids:
+            return
+        with self._lock:
+            try:
+                lines = self.outbox_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return
+            remaining = []
+            for line in lines:
+                try:
+                    event_id = json.loads(line).get("event_id")
+                except (json.JSONDecodeError, AttributeError):
+                    remaining.append(line)
+                    continue
+                if event_id not in event_ids:
+                    remaining.append(line)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=f".{self.outbox_path.name}.", suffix=".tmp",
+                dir=str(self.outbox_path.parent),
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                    if remaining:
+                        fh.write("\n".join(remaining) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(temp_name, self.outbox_path)
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+
+    def _drain_outbox(self) -> None:
+        entries = self._read_outbox()
+        synced_ids = set()
+        for entry in entries:
+            try:
+                store_memory = getattr(self.chronicle, "store_memory", None)
+                if not callable(store_memory):
+                    raise RuntimeError("Chronicle client has no direct store_memory API")
+                result = store_memory(
+                    content=entry["content"], pillar="episodic", domain="trade_journal",
+                    summary=entry["summary"], tags=entry["tags"],
+                    source_repository="oracle", memory_id=f"trade-journal-{entry['event_id']}",
+                    autolink=False,
+                )
+                if isinstance(result, dict) and result.get("status") not in (None, "complete", "stored"):
+                    raise RuntimeError(str(result.get("message") or result.get("status")))
+                synced_ids.add(str(entry["event_id"]))
+            except Exception as exc:
+                log.error("Trade journal Chronicle sync failed for %s: %s",
+                          entry.get("event_id"), exc)
+                break
+        self._ack_outbox(synced_ids)
+        with self._worker_lock:
+            self._worker = None
+        if len(synced_ids) < len(entries):
+            retry = threading.Timer(30.0, self._start_worker)
+            retry.name = "oracle-trade-journal-chronicle-retry"
+            retry.daemon = True
+            retry.start()
+        elif self._read_outbox():
+            # A concurrent append may have arrived after the batch read.
+            self._start_worker()
 
     @staticmethod
     def _new_journal_id(symbol: str) -> str:

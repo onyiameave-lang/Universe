@@ -29,6 +29,7 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -43,8 +44,8 @@ _DEFAULT_LEDGER_PATH = (
 
 class OracleDecisionLedger:
     """
-    Append-only JSONL + Chronicle-synced ledger for all Oracle V2 decisions,
-    outcomes, unentered counterfactuals, and exposed failures.
+    Append-only JSONL + asynchronously Chronicle-synced ledger for all Oracle
+    V2 decisions, outcomes, unentered counterfactuals, and exposed failures.
     """
 
     def __init__(
@@ -62,7 +63,15 @@ class OracleDecisionLedger:
         self.ledger_path = resolved_path
         self.chronicle = chronicle_client
         self._lock = threading.RLock()
+        self._chronicle_outbox_path = self.ledger_path.with_name(
+            "oracle_decision_ledger_chronicle_outbox.jsonl"
+        )
+        self._chronicle_worker_lock = threading.Lock()
+        self._chronicle_worker: Optional[threading.Thread] = None
+        self._chronicle_retry_timer: Optional[threading.Timer] = None
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.chronicle is not None and self._chronicle_outbox_path.exists():
+            self._start_chronicle_worker()
 
     @staticmethod
     def _make_event_id(prefix: str, symbol: str, ts: float) -> str:
@@ -79,32 +88,148 @@ class OracleDecisionLedger:
 
         if self.chronicle is not None:
             try:
-                store_fn = getattr(self.chronicle, "store", None)
-                if callable(store_fn):
-                    store_fn(
-                        content=line,
-                        memory_type="episodic",
-                        domain="oracle_v2_ledger",
-                        summary=summary,
-                        tags=tags,
-                        source="oracle_v2",
-                    )
-                elif hasattr(self.chronicle, "act"):
-                    self.chronicle.act(
-                        "memory.store",
-                        {
-                            "content": line,
-                            "pillar": "episodic",
-                            "domain": "oracle_v2_ledger",
-                            "summary": summary,
-                            "tags": tags,
-                            "_sender": "oracle_v2",
-                        },
-                    )
+                envelope = {
+                    "event_id": record.get("event_id"),
+                    "content": line,
+                    "summary": summary,
+                    "tags": tags,
+                }
+                # The append-only Oracle ledger is authoritative. Persist a
+                # small durable Chronicle outbox entry, then sync it elsewhere;
+                # Chronicle indexing must never hold up a trading decision.
+                with self._lock:
+                    with self._chronicle_outbox_path.open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(envelope, sort_keys=True, ensure_ascii=False) + "\n")
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                self._start_chronicle_worker()
             except Exception as exc:
-                # Even a Chronicle sync failure must be logged visibly, never silently ignored
-                log.error("[FAILURE_EXPOSED] Chronicle sync failed for %s: %s", record.get("event_id"), exc)
+                log.error("[FAILURE_EXPOSED] Could not queue Chronicle sync for %s: %s",
+                          record.get("event_id"), exc)
         return record
+
+    def _start_chronicle_worker(self) -> None:
+        with self._chronicle_worker_lock:
+            if self._chronicle_worker is not None and self._chronicle_worker.is_alive():
+                return
+            self._chronicle_worker = threading.Thread(
+                target=self._drain_chronicle_outbox,
+                name="oracle-decision-ledger-chronicle-sync",
+                daemon=True,
+            )
+            self._chronicle_worker.start()
+
+    def _read_chronicle_outbox(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            try:
+                lines = self._chronicle_outbox_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return []
+        entries = []
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                log.error("[FAILURE_EXPOSED] Invalid JSON in Chronicle outbox %s",
+                          self._chronicle_outbox_path)
+                continue
+            if isinstance(item, dict) and item.get("event_id"):
+                entries.append(item)
+        return entries
+
+    def _ack_chronicle_outbox(self, event_ids: set[str]) -> None:
+        if not event_ids:
+            return
+        with self._lock:
+            try:
+                lines = self._chronicle_outbox_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return
+            remaining = []
+            for line in lines:
+                try:
+                    event_id = json.loads(line).get("event_id")
+                except (json.JSONDecodeError, AttributeError):
+                    remaining.append(line)
+                    continue
+                if event_id not in event_ids:
+                    remaining.append(line)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=f".{self._chronicle_outbox_path.name}.",
+                suffix=".tmp", dir=str(self._chronicle_outbox_path.parent),
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                    if remaining:
+                        fh.write("\n".join(remaining) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(temp_name, self._chronicle_outbox_path)
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+
+    def _drain_chronicle_outbox(self) -> None:
+        while True:
+            entries = self._read_chronicle_outbox()
+            if not entries:
+                # Close the enqueue/worker-exit race: an append after this
+                # check will observe no live worker and start another one.
+                with self._chronicle_worker_lock:
+                    if not self._read_chronicle_outbox():
+                        self._chronicle_worker = None
+                        return
+                continue
+
+            synced_ids: set[str] = set()
+            for entry in entries:
+                event_id = str(entry["event_id"])
+                try:
+                    memory_id = f"oracle-ledger-{event_id}"
+                    store_memory = getattr(self.chronicle, "store_memory", None)
+                    if callable(store_memory):
+                        result = store_memory(
+                            content=entry["content"], pillar="episodic",
+                            domain="oracle_v2_ledger", summary=entry["summary"],
+                            tags=entry["tags"], source_repository="oracle_v2",
+                            memory_id=memory_id, autolink=False,
+                        )
+                    elif hasattr(self.chronicle, "act"):
+                        result = self.chronicle.act("memory.store", {
+                            "content": entry["content"], "pillar": "episodic",
+                            "domain": "oracle_v2_ledger", "summary": entry["summary"],
+                            "tags": entry["tags"], "memory_id": memory_id,
+                            "_sender": "oracle_v2",
+                        })
+                    else:
+                        raise RuntimeError("Chronicle client exposes no memory store API")
+                    if (isinstance(result, dict)
+                            and result.get("status") not in (None, "complete", "stored")):
+                        raise RuntimeError(str(result.get("message") or
+                                               f"Chronicle returned {result.get('status')}"))
+                    synced_ids.add(event_id)
+                except Exception as exc:
+                    log.error("[FAILURE_EXPOSED] Chronicle sync failed for %s: %s",
+                              event_id, exc)
+                    break
+
+            self._ack_chronicle_outbox(synced_ids)
+            if len(synced_ids) < len(entries):
+                # Retain the failed event and all later records for a later
+                # retry; do not spin on a persistently unavailable store.
+                with self._chronicle_worker_lock:
+                    self._chronicle_worker = None
+                    if (self._chronicle_retry_timer is None
+                            or not self._chronicle_retry_timer.is_alive()):
+                        self._chronicle_retry_timer = threading.Timer(
+                            30.0, self._start_chronicle_worker
+                        )
+                        self._chronicle_retry_timer.name = "oracle-ledger-chronicle-retry"
+                        self._chronicle_retry_timer.daemon = True
+                        self._chronicle_retry_timer.start()
+                return
 
     def record_trade_entered(
         self,

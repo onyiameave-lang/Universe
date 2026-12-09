@@ -222,6 +222,12 @@ INTENT_SIGNALS: Dict[str, str] = {
     "backtest":             "training",
     "evolve strategy":      "training",
     "forge":                "training",
+    "coding agent":         "software_engineering",
+    "coding task":          "software_engineering",
+    "fix this code":        "software_engineering",
+    "implement this":       "software_engineering",
+    "repository code":      "software_engineering",
+    "software engineering": "software_engineering",
     # Memory intent → Chronicle
     "chronicle":            "memory",
     "shared memory":        "memory",
@@ -408,6 +414,14 @@ SEED_VOCAB: Dict[str, Dict[str, float]] = {
         "nexus": 3.0, "dispatch": 2.5, "parallel": 2.0, "sla": 2.5,
         "breaker": 2.0, "circuit": 2.0, "session": 1.5,
     },
+    # Coding agent: repository-scoped software engineering, separate from Genesis creation.
+    "software_engineering": {
+        "code": 3.0, "coding": 3.0, "repository": 2.5, "software": 2.5,
+        "implement": 2.5, "debug": 2.5, "refactor": 2.5, "function": 1.5,
+        "module": 1.5, "source": 1.5, "patch": 2.5, "pull request": 2.0,
+        "bugfix": 2.5, "unit test": 2.0, "compiler": 1.5, "syntax": 1.5,
+        "coding agent": 3.5, "veraxis": 3.0,
+    },
 }
 
 # FIX-DC-01: Added "prediction" -> "oracle" (Oracle's actual domain attr is "prediction").
@@ -423,6 +437,7 @@ DOMAIN_TO_REPO = {
     "governance": "aegis",
     "creation": "genesis",
     "coordination": "nexus",
+    "software_engineering": "coding_agent",
     "general": "atlas",        # FIX-DC-06: general knowledge -> Atlas, not Nexus
 }
 

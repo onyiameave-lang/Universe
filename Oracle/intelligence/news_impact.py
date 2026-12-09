@@ -204,7 +204,8 @@ class NewsImpactClassifier:
 # ---------------------------------------------------------------------------
 
 def assess_news_impact(sentinel_client, symbol: str,
-                        classifier: Optional[NewsImpactClassifier] = None) -> NewsImpactAssessment:
+                        classifier: Optional[NewsImpactClassifier] = None,
+                        *, cache_only: bool = False) -> NewsImpactAssessment:
     """
     Fetch articles for `symbol` via the Sentinel agent and classify impact.
     Returns a "none" assessment (fail open on the ASSESSMENT, not on risk --
@@ -218,8 +219,19 @@ def assess_news_impact(sentinel_client, symbol: str,
             level="none", confidence_multiplier=1.0, size_multiplier=1.0,
             pause_new_entries=False, reason="no Sentinel client available — news check skipped")
     try:
-        result = sentinel_client.act("news.credibility", {"topics": [symbol], "_sender": "news_impact"})
+        if cache_only:
+            snapshot = getattr(sentinel_client, "trading_sentiment_for", None)
+            if not callable(snapshot):
+                return NewsImpactAssessment(
+                    level="none", confidence_multiplier=1.0, size_multiplier=1.0,
+                    pause_new_entries=False,
+                    reason="cached Sentinel snapshot unavailable — news check skipped")
+            result = snapshot(symbol)
+        else:
+            result = sentinel_client.act("news.credibility", {"topics": [symbol], "_sender": "news_impact"})
         articles = result.get("articles", []) if isinstance(result, dict) else []
+        if cache_only and isinstance(result, dict):
+            articles = result.get("risk_articles", articles)
     except Exception as exc:
         log.warning("Sentinel news check failed for %s; skipping assessment: %s",
                     symbol, exc, exc_info=True)

@@ -38,6 +38,7 @@ from core.risk_register import RiskRegister                        # type: ignor
 from core.monitor import ContinuousMonitor                         # type: ignore
 from intelligence.governance import ComplianceChecker, SecurityScanner, GovernanceReviewer  # type: ignore
 from intelligence.anomaly import AnomalyDetector                   # type: ignore
+from Aegis.intelligence.veraxis_patch_review import review_veraxis_patch
 
 try:
     from shared.agent import BaseAgent
@@ -77,6 +78,7 @@ class AegisAgent(BaseAgent):
     capabilities = ["audit.action", "audit.log", "audit.verify", "security.scan",
                     "security.scan_directory", "compliance.check_repository", "compliance.check_agent",
                     "governance.review", "policy.list", "policy.amend", "risk.register",
+                    "coding_agent.patch.review",
                     "risk.exposure", "anomaly.observe", "anomaly.recent", "monitor.start",
                     "monitor.alerts", "remediation.trigger", "remediation.approve",
                     "remediation.apply", "ecosystem.health"]
@@ -132,6 +134,7 @@ class AegisAgent(BaseAgent):
             "compliance.check_agent": self._handle_compliance_check_agent,
             "governance.review": self._handle_governance_review,
             "governance.approve": self._handle_governance_review,
+            "coding_agent.patch.review": self._handle_veraxis_patch_review,
             "policy.list": self._handle_policy_list,
             "policy.amend": self._handle_policy_amend,
             "risk.register": self._handle_risk_register,
@@ -438,6 +441,19 @@ class AegisAgent(BaseAgent):
     def _handle_ecosystem_health(self, ctx, sender):
         return {"status": "complete", "health": self._health()}
 
+    def _handle_veraxis_patch_review(self, ctx, sender):
+        result = review_veraxis_patch(ctx, self.security)
+        self.audit_log.append(
+            "Veraxis", sender, "coding_agent.patch.review",
+            "info" if result.get("status") == "complete" else "warning",
+            context={"task_id": str(ctx.get("task_record", {}).get("task_id") or "")[:64],
+                     "patch_sha256": str(ctx.get("validation_report", {}).get("patch_sha256") or "")[:64],
+                     "recommendation": str(result.get("recommendation") or "hold")[:80],
+                     "review_status": str(result.get("status") or "blocked")[:40]},
+            detail="Veraxis candidate source reviewed; no release action performed",
+        )
+        return result
+
     def execute(self, task: str, context: Dict[str, Any]) -> Dict[str, Any]:
         ctx = context
         sender = ctx.get("_sender", "unknown")
@@ -472,6 +488,8 @@ class AegisAgent(BaseAgent):
             self.audit_log.append(decision["target"], sender, f"governance.{decision['request_type']}",
                                  "warning" if not decision["approved"] else "info", detail=decision["reasoning"])
             return {"status": "complete", "decision": decision}
+        if task == "coding_agent.patch.review":
+            return self._handle_veraxis_patch_review(ctx, sender)
         if task == "policy.list":
             return {"status": "complete", "policies": [p.to_dict() for p in self.policies.all(enabled_only=False)]}
         if task == "policy.amend":

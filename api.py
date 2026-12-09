@@ -45,9 +45,10 @@ from Aegis.api.interface import router as aegis_router
 from Sentinel.api.interface import router as sentinel_router
 from Forge.api.interface import router as forge_router
 from Genesis.api.interface import router as genesis_router
+from Veraxis.api.interface import router as coding_agent_router
 from Chronicle.api.interface import router as chronicle_router
-from api_routes.agent_dashboard import router as agent_dashboard_router
-from api_routes.agent_dashboard import UNIVERSE_AGENT_NAMES as ALL_UNIVERSE_AGENTS
+from Nexus.api.agent_dashboard import router as agent_dashboard_router
+from Nexus.api.agent_dashboard import UNIVERSE_AGENT_NAMES as ALL_UNIVERSE_AGENTS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
@@ -489,8 +490,8 @@ async def lifespan(app: FastAPI):
     # needed by Genesis capability cases, but keep Sentinel, Pulse, and Oracle
     # out of this bridge-only process.
     bridge_only = os.getenv("ORACLE_FORGE_BRIDGE_ONLY", "false").strip().lower() in {"1", "true", "yes"}
-    boot_order = (["chronicle", "atlas", "nexus", "aegis", "forge", "genesis"] if bridge_only else
-                  ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "genesis", "oracle"])
+    boot_order = (["chronicle", "atlas", "nexus", "aegis", "forge", "coding_agent", "genesis"] if bridge_only else
+                  ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "coding_agent", "genesis", "oracle"])
     chronicle = None
     for name in boot_order:
         ecosystem._unload_conflicting_modules()
@@ -512,6 +513,9 @@ async def lifespan(app: FastAPI):
                 inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"),
                          aegis_client=AGENTS.get("aegis"), nexus_client=AGENTS.get("nexus"),
                          forge_client=AGENTS.get("forge"))
+            elif name == "coding_agent":
+                inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"),
+                         forge_client=AGENTS.get("forge"), aegis_client=AGENTS.get("aegis"))
             elif name == "oracle":
                 inst = C(chronicle_client=chronicle, atlas_client=AGENTS.get("atlas"),
                          sentinel_client=AGENTS.get("sentinel"), pulse_client=AGENTS.get("pulse"),
@@ -567,6 +571,7 @@ app.include_router(aegis_router, prefix="/api/aegis", tags=["Aegis"])
 app.include_router(sentinel_router, prefix="/api/sentinel", tags=["Sentinel"])
 app.include_router(forge_router, prefix="/api/forge", tags=["Forge"])
 app.include_router(genesis_router, prefix="/api/genesis", tags=["Genesis"])
+app.include_router(coding_agent_router, prefix="/api/coding-agent", tags=["Coding Agent"])
 app.include_router(chronicle_router, prefix="/api/chronicle", tags=["Chronicle"])
 app.include_router(agent_dashboard_router)
 
@@ -902,12 +907,16 @@ def _get_rich_or_fallback_dashboard(name: str, broker: str = "all") -> Dict[str,
         )
         if name_low in AGENTS:
             agent = AGENTS[name_low]
+            display_name = getattr(agent, "display_name", getattr(agent, "name", name_low.title()))
             try:
                 raw_st = agent.get_status() if hasattr(agent, "get_status") else {}
                 if isinstance(raw_st, dict):
                     rich["raw_status"] = raw_st
             except Exception:
                 pass
+            if name_low == "coding_agent":
+                rich["name"] = display_name
+                rich["display_name"] = display_name
         return rich
     except Exception as exc:
         logger.warning("Rich dashboard data fallback for %s: %s", name_low, exc)
@@ -938,9 +947,11 @@ def _get_rich_or_fallback_dashboard(name: str, broker: str = "all") -> Dict[str,
             }
         if name_low in AGENTS:
             agent = AGENTS[name_low]
+            display_name = getattr(agent, "display_name", getattr(agent, "name", name_low.title()))
             return {
                 "id": name_low,
-                "name": getattr(agent, "name", name_low.title()),
+                "name": display_name,
+                "display_name": display_name,
                 "repository": getattr(agent, "repository", name_low.title()),
                 "domain": getattr(agent, "domain", ""),
                 "description": getattr(agent, "description", ""),

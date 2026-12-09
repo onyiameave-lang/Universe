@@ -1186,17 +1186,43 @@ class CTraderBroker:
         if pos is None:
             return {"status": "error", "reason": f"position {ticket} not found"}
 
+        symbol_name = str(pos.get("symbol") or "").strip().upper()
+        symbol_id = self._symbol_id_by_name.get(symbol_name)
+        if not symbol_name or symbol_id is None:
+            return {"status": "error",
+                    "reason": f"cTrader symbol metadata unavailable for position {ticket}"}
+        constraints = self._get_symbol_constraints(symbol_id, symbol_name)
+        digits = constraints.get("digits")
+        if not isinstance(digits, int) or digits < 0:
+            return {"status": "error",
+                    "reason": f"cTrader price precision unavailable for {symbol_name}"}
+
+        requested_stop = float(stop_loss) if stop_loss is not None else float(pos.get("sl") or 0.0)
+        requested_target = float(take_profit) if take_profit is not None else float(pos.get("tp") or 0.0)
+        effective_stop = _round_price_to_digits(requested_stop, digits) if requested_stop else 0.0
+        effective_target = _round_price_to_digits(requested_target, digits) if requested_target else 0.0
+        if effective_stop != requested_stop:
+            log.info("cTrader: rounded %s position %s stop from %s to %s (%d digits)",
+                     symbol_name, ticket, requested_stop, effective_stop, digits)
+        if effective_target != requested_target:
+            log.info("cTrader: rounded %s position %s target from %s to %s (%d digits)",
+                     symbol_name, ticket, requested_target, effective_target, digits)
+
         req = ProtoOAAmendPositionSLTPReq()
         req.ctidTraderAccountId = self._account_id
         req.positionId = ticket
-        req.stopLoss = stop_loss if stop_loss is not None else pos["sl"]
-        req.takeProfit = take_profit if take_profit is not None else pos["tp"]
+        req.stopLoss = effective_stop
+        req.takeProfit = effective_target
 
         payload = self._send_and_wait(req)
         if payload is None:
             return {"status": "error", "reason": "modify timed out waiting for execution event"}
 
-        reason = _position_amendment_error(payload, ticket, stop_loss, take_profit)
+        reason = _position_amendment_error(
+            payload, ticket,
+            effective_stop if stop_loss is not None else None,
+            effective_target if take_profit is not None else None,
+        )
         if reason is not None:
             log.warning("cTrader: position %s stop/limit amendment not confirmed: %s",
                         ticket, reason)
@@ -1204,9 +1230,9 @@ class CTraderBroker:
 
         with self._cache_lock:
             if stop_loss is not None:
-                pos["sl"] = stop_loss
+                pos["sl"] = effective_stop
             if take_profit is not None:
-                pos["tp"] = take_profit
+                pos["tp"] = effective_target
         return {"status": "modified", "ticket": ticket}
 
     def account(self) -> Dict[str, Any]:

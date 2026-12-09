@@ -51,6 +51,7 @@ DOMAIN_TO_REPO: Dict[str, str] = {
     "risk": "aegis",
     "creation": "genesis",
     "coordination": "nexus",
+    "software_engineering": "coding_agent",
 }
 
 

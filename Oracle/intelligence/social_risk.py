@@ -80,7 +80,8 @@ class SocialRiskClassifier:
 
 
 def assess_social_risk(pulse_client, symbol: str,
-                        classifier: Optional[SocialRiskClassifier] = None) -> SocialRiskAssessment:
+                        classifier: Optional[SocialRiskClassifier] = None,
+                        *, cache_only: bool = False) -> SocialRiskAssessment:
     """
     Fetch manipulation flags for `symbol` via the Pulse agent and classify.
     Fails open on the ASSESSMENT (not on risk -- callers still apply their
@@ -93,8 +94,17 @@ def assess_social_risk(pulse_client, symbol: str,
             level="none", confidence_multiplier=1.0, size_multiplier=1.0,
             pause_new_entries=False, reason="no Pulse client available — social check skipped")
     try:
-        result = pulse_client.act("social.manipulation", {"symbol": symbol, "topics": [symbol],
-                                                            "_sender": "social_risk"})
+        if cache_only:
+            snapshot = getattr(pulse_client, "trading_sentiment_for", None)
+            if not callable(snapshot):
+                return SocialRiskAssessment(
+                    level="none", confidence_multiplier=1.0, size_multiplier=1.0,
+                    pause_new_entries=False,
+                    reason="cached Pulse snapshot unavailable — social check skipped")
+            result = snapshot(symbol)
+        else:
+            result = pulse_client.act("social.manipulation", {"symbol": symbol, "topics": [symbol],
+                                                                "_sender": "social_risk"})
         flags = result.get("manipulation_flags", []) if isinstance(result, dict) else []
     except Exception as exc:
         log.warning("Pulse social-risk check failed for %s; skipping assessment: %s",
