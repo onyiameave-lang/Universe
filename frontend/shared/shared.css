@@ -148,6 +148,7 @@
 [data-agent="aegis"]     { --agent-color: #f97316; --agent-rgb: 249,115,22;  --agent-secondary: #ef4444; --agent-sec-rgb: 239,68,68;   --agent-badge-text: #fb923c; }
 [data-agent="forge"]     { --agent-color: #f59e0b; --agent-rgb: 245,158,11;  --agent-secondary: #10b981; --agent-sec-rgb: 16,185,129;  --agent-badge-text: #fbbf24; }
 [data-agent="genesis"]   { --agent-color: #14b8a6; --agent-rgb: 20,184,166;  --agent-secondary: #10b981; --agent-sec-rgb: 16,185,129;  --agent-badge-text: #2dd4bf; }
+[data-agent="veraxis"]   { --agent-color: #06b6d4; --agent-rgb: 6,182,212;   --agent-secondary: #38bdf8; --agent-sec-rgb: 56,189,248;  --agent-badge-text: #22d3ee; }
 [data-agent="pulse"]     { --agent-color: #ec4899; --agent-rgb: 236,72,153;  --agent-secondary: #38bdf8; --agent-sec-rgb: 56,189,248;  --agent-badge-text: #f472b6; }
 
 /* Light Theme Agent Palettes (Deepened High-Contrast Jewel Ink Tones) */
@@ -167,6 +168,8 @@
 [data-theme="light"][data-agent="forge"]     { --agent-color: #d97706; --agent-rgb: 217,119,6;   --agent-secondary: #059669; --agent-sec-rgb: 5,150,105;   --agent-badge-text: #b45309; }
 [data-theme="light"] [data-agent="genesis"],
 [data-theme="light"][data-agent="genesis"]   { --agent-color: #0d9488; --agent-rgb: 13,148,136;  --agent-secondary: #059669; --agent-sec-rgb: 5,150,105;   --agent-badge-text: #0f766e; }
+[data-theme="light"] [data-agent="veraxis"],
+[data-theme="light"][data-agent="veraxis"]   { --agent-color: #0891b2; --agent-rgb: 8,145,178;   --agent-secondary: #0284c7; --agent-sec-rgb: 2,132,199;   --agent-badge-text: #0e7490; }
 [data-theme="light"] [data-agent="pulse"],
 [data-theme="light"][data-agent="pulse"]     { --agent-color: #db2777; --agent-rgb: 219,39,119;  --agent-secondary: #0284c7; --agent-sec-rgb: 2,132,199;   --agent-badge-text: #be185d; }
 

@@ -93,16 +93,18 @@ const AGENTS = {
   forge:     { id:'forge',     name:'Forge',     role:'Automation Engine',     icon:'⚙️', color:'#64748B', colorRgb:'100,116,139',  page:'forge.html',     desc:'Manages automated workflows, scheduled tasks, and job execution pipelines.',                    tags:['Automation','Workflows','Jobs'],         placeholder:'e.g. "query what workflows are running"' },
   genesis:   { id:'genesis',   name:'Genesis',   role:'Strategy Engine',       icon:'🌱', color:'#14B8A6', colorRgb:'20,184,166',   page:'genesis.html',   desc:'Generates and evolves trading strategies, sets goals, and provides market outlook.',             tags:['Strategy','Goals','Evolution'],          placeholder:'e.g. "query what is the current strategy"' },
   pulse:     { id:'pulse',     name:'Pulse',     role:'Social Sentiment',      icon:'💓', color:'#EC4899', colorRgb:'236,72,153',   page:'pulse.html',     desc:'Tracks social media sentiment across Reddit, Twitter, and financial communities.',               tags:['Sentiment','Social','Reddit'],           placeholder:'e.g. "query what is the social sentiment on Bitcoin"' },
+  veraxis:   { id:'veraxis',   name:'Veraxis',   role:'Coding & Architecture', icon:'🧬', color:'#06B6D4', colorRgb:'6,182,212',    page:'veraxis.html',   desc:'Institutional neuro-symbolic software engineering, AST call-graph intelligence, CEGIS self-healing debugging, and 5-gate sandbox verification.', tags:['CEGIS','AST Graph','Architecture','Verification'], placeholder:'Ask Veraxis to analyze code graphs, synthesize architectures, or run CEGIS verified patches…' },
+  coding_agent: { id:'coding_agent', name:'Veraxis', role:'Coding & Architecture', icon:'🧬', color:'#06B6D4', colorRgb:'6,182,212', page:'veraxis.html', desc:'Institutional neuro-symbolic software engineering, AST call-graph intelligence, CEGIS self-healing debugging, and 5-gate sandbox verification.', tags:['CEGIS','AST Graph','Architecture','Verification'], placeholder:'Ask Veraxis to analyze code graphs, synthesize architectures, or run CEGIS verified patches…' },
   phantom:   { id:'phantom',   name:'Phantom',   role:'Stealth Agent',         icon:'👻', color:'#6B7280', colorRgb:'107,114,128',  page:'index.html',     desc:'Stealth operations agent.',                                                                       tags:['Stealth'],                               placeholder:'e.g. "query phantom status"' },
 };
 
-const AGENT_ORDER = ['nexus','oracle','atlas','chronicle','aegis','sentinel','forge','genesis','pulse'];
+const AGENT_ORDER = ['nexus','oracle','atlas','chronicle','aegis','sentinel','forge','genesis','veraxis','pulse'];
 
 // ── REFRESH INTERVALS ─────────────────────────────────────────────────────────
 const REFRESH_INTERVALS = {
   oracle:30000, sentinel:45000, pulse:45000,
   atlas:60000, chronicle:60000, nexus:30000,
-  aegis:60000, forge:60000, genesis:60000,
+  aegis:60000, forge:60000, genesis:60000, veraxis:45000, coding_agent:45000,
 };
 
 // ── CHART DEFAULTS ────────────────────────────────────────────────────────────

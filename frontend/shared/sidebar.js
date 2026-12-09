@@ -13,6 +13,7 @@ const AGENTS_NAV = [
   { id: 'aegis',     name: 'Aegis',     role: 'Security',      icon: 'agent:aegis',     color: '249,115,22',  href: 'aegis.html' },
   { id: 'forge',     name: 'Forge',     role: 'Builder',       icon: 'agent:forge',     color: '100,116,139', href: 'forge.html' },
   { id: 'genesis',   name: 'Genesis',   role: 'Strategy',      icon: 'agent:genesis',   color: '20,184,166',  href: 'genesis.html' },
+  { id: 'veraxis',   name: 'Veraxis',   role: 'Coding Agent',  icon: 'agent:veraxis',   color: '6,182,212',   href: 'veraxis.html' },
   { id: 'pulse',     name: 'Pulse',     role: 'Sentiment',     icon: 'agent:pulse',     color: '236,72,153',  href: 'pulse.html' },
 ];
 

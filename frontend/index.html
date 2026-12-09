@@ -40,17 +40,20 @@
       <h1 class="hub-hero-title">Universe</h1>
       <p class="hub-hero-bio">
         A constellation of sovereign intelligences, forged in the crucible of data —
-        commanding the tides of markets, knowledge, and time itself.
-        Nine celestial minds orbit the nexus of infinite possibility.
+        commanding the tides of markets, engineering, knowledge, and time itself.
+        Ten celestial minds orbit the nexus of infinite possibility.
       </p>
       <div class="hero-composer" id="heroComposer">
-        <textarea class="hero-input" id="heroInput" rows="1" placeholder="Ask Atlas Research or the Universe anything (e.g. 'How good is Atlas research right now?')…"
+        <textarea class="hero-input" id="heroInput" rows="1" placeholder="Ask Atlas Research, Veraxis Engineering, or the Universe anything…"
           aria-label="Message the Universe"></textarea>
         <button class="hero-send-btn" id="heroSend" disabled title="Send">
           <span data-icon="ui:send" class="icon-md"></span>
         </button>
       </div>
       <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:14px">
+        <a href="veraxis.html" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:8px;background:#06b6d4;color:#041318;font-size:12.5px;font-weight:700;text-decoration:none">
+          <span>Open Veraxis Coding &amp; Sandbox Studio →</span>
+        </a>
         <a href="atlas.html" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:8px;background:#0ea5e9;color:#fff;font-size:12.5px;font-weight:700;text-decoration:none">
           <span>Open Atlas Research Studio &amp; Chat →</span>
         </a>
@@ -68,6 +71,7 @@
       <div class="hub-agents-title">Live Constellation Status</div>
       <div class="hub-agents-grid" id="agentsGrid">
         <!-- Populated by JS -->
+        <div class="agent-summary-card skeleton" style="height:160px"></div>
         <div class="agent-summary-card skeleton" style="height:160px"></div>
         <div class="agent-summary-card skeleton" style="height:160px"></div>
         <div class="agent-summary-card skeleton" style="height:160px"></div>
@@ -145,6 +149,10 @@
       {
         id: 'genesis', name: 'Genesis', role: 'Strategy', icon: 'agent:genesis', color: '20,184,166', href: 'genesis.html',
         metrics: [{ l: 'Strategies', k: 'active_strategies' }, { l: 'Return', k: 'avg_return' }, { l: 'Goals', k: 'goals_met' }, { l: 'Backtests', k: 'backtests_run' }]
+      },
+      {
+        id: 'veraxis', name: 'Veraxis', role: 'Coding Agent', icon: 'agent:veraxis', color: '6,182,212', href: 'veraxis.html',
+        metrics: [{ l: 'Tasks', k: 'verified_tasks' }, { l: 'Symbols', k: 'symbols_count' }, { l: 'Fitness', k: 'fitness_short' }, { l: 'Axioms', k: 'distilled_axioms' }]
       },
       {
         id: 'pulse', name: 'Pulse', role: 'Sentiment', icon: 'agent:pulse', color: '236,72,153', href: 'pulse.html',

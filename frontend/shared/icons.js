@@ -109,6 +109,20 @@ const ICONS = {
       <circle cx="11" cy="9" r="1" fill="currentColor" stroke="none"/>
       <circle cx="13" cy="15" r="1" fill="currentColor" stroke="none"/>
     </svg>`,
+
+    // Veraxis — neuro-symbolic code brackets with AST graph diamond
+    veraxis: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="7,8 3,12 7,16"/>
+      <polyline points="17,8 21,12 17,16"/>
+      <polygon points="12,5 15.5,12 12,19 8.5,12"/>
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+    </svg>`,
+    coding_agent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="7,8 3,12 7,16"/>
+      <polyline points="17,8 21,12 17,16"/>
+      <polygon points="12,5 15.5,12 12,19 8.5,12"/>
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+    </svg>`,
   },
 
   ui: {

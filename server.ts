@@ -31,6 +31,7 @@ import { createGenesisRouter } from "./src/server/genesisRoutes.ts";
 import { registerAgentRoutes } from "./src/server/agentRoutes.ts";
 import { registerForgeRoutes } from "./src/server/forgeRoutes.ts";
 import { registerNexusRoutes } from "./src/server/nexusRoutes.ts";
+import { registerVeraxisRoutes } from "./src/server/veraxisRoutes.ts";
 
 dotenv.config();
 
@@ -469,6 +470,8 @@ registerForgeRoutes(app, runNexusCoordinationBridge);
 registerNexusRoutes(app, runNexusCoordinationBridge, (query, reply, trace) => {
   appendChatHistoryLog("nexus", query, "dag_coordinate", reply, trace);
 });
+registerVeraxisRoutes(app, runNexusCoordinationBridge);
+app.use("/api/genesis", createGenesisRouter());
 
 // ── Hybrid Dual-LLM Layer: Cloud Gemini (gemini-4-hydrogen) + Free Local Ollama ──
 const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
@@ -873,10 +876,11 @@ async function handleAgentChat(
   // Agent chat must be grounded in the same Python coordination/data path as
   // the dashboards. The legacy TypeScript fallback embeds example metrics and
   // canned trading claims, so it is never presented as a live agent answer.
+  const targetId = id === "veraxis" ? "coding_agent" : id;
   const trace = await runNexusCoordinationBridge({
     action: "coordinate",
     query: userMessage,
-    target_agent: id,
+    target_agent: targetId,
   });
   if (trace && trace.human_synthesis) {
     const groundedReply = stripAsterisks(trace.human_synthesis);
@@ -891,8 +895,6 @@ async function handleAgentChat(
   }
   const unavailable = `${AGENT_MANIFESTS[id]?.constitutional_name || id} could not return a verified response because its evidence service did not respond. No sample answer was substituted.`;
   appendChatHistoryLog(id, userMessage, mode, unavailable, { status: "unavailable" });
-  return { reply: unavailable, dossier: { status: "unavailable" }, llm_layer: llmStatus };
-
   return { reply: unavailable, dossier: { status: "unavailable" }, llm_layer: llmStatus };
 }
 

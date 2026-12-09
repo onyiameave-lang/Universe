@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 def test_all_repositories_have_manifests():
-    repos = ["Chronicle","Oracle","Nexus","Sentinel","Pulse","Atlas","Forge","Genesis","Aegis"]
+    repos = ["Chronicle","Oracle","Nexus","Sentinel","Pulse","Atlas","Forge","Genesis","Aegis","Veraxis"]
     for r in repos:
         mp = ROOT / r / "repository.json"
         assert mp.exists(), f"{r} missing repository.json"

@@ -55,6 +55,7 @@ export const REPOSITORY_FOLDERS = [
   "Forge",
   "Genesis",
   "Aegis",
+  "Veraxis",
 ] as const;
 
 export function loadAgentManifests(rootDir: string): Record<string, AgentManifest> {
@@ -85,6 +86,12 @@ export function loadAgentManifests(rootDir: string): Record<string, AgentManifes
         dependencies: Array.isArray(raw.dependencies) ? raw.dependencies.map(String) : [],
         lifecycle_status: String(raw.lifecycle_status || "deployed"),
       };
+      if (id === "veraxis") {
+        manifests["coding_agent"] = {
+          ...manifests[id],
+          id: "coding_agent",
+        };
+      }
     } catch (err) {
       // Zero silent failures: surface manifest parse error in diagnostics
       console.error(`[Constitution] Failed to parse manifest at ${manifestPath}:`, err);

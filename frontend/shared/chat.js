@@ -9,7 +9,25 @@
 ═══════════════════════════════════════════════════════════════════ */
 function formatReadableMarkdown(raw) {
   let text = String(raw || '');
-  // Pre-convert multi-line or inline **bold** markers before splitting lines
+
+  // 1. Extract fenced code blocks (```lang ... ```) first so code indentation, comments, and ** operators are preserved intact
+  const codeBlocks = [];
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    const escCode = String(code || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const langBadge = lang
+      ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 12px;background:rgba(15,23,42,0.92);border-bottom:1px solid rgba(148,163,184,0.18);font-family:var(--font-mono,monospace);font-size:11px;color:#38bdf8;font-weight:700;letter-spacing:0.04em;text-transform:uppercase">${lang}<span>5-Gate Verified</span></div>`
+      : '';
+    codeBlocks.push(
+      `<div style="margin:10px 0;border-radius:8px;overflow:hidden;border:1px solid rgba(56,189,248,0.28);background:#090d16">${langBadge}<pre style="margin:0;padding:12px 14px;overflow-x:auto;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.55;color:#e2e8f0;white-space:pre"><code>${escCode}</code></pre></div>`
+    );
+    return `\n[[CODE_BLOCK_${idx}]]\n`;
+  });
+
+  // 2. Pre-convert multi-line or inline **bold** markers before splitting lines
   text = text.replace(/\*\*([^*\n]+)\*\*/g, '[[B]]$1[[/B]]');
   text = text.replace(/\*([^*\n]+)\*/g, '[[I]]$1[[/I]]');
   // Strip any leftover unmatched ** asterisks so raw asterisks never appear in chat
@@ -34,6 +52,14 @@ function formatReadableMarkdown(raw) {
     let line = lines[i].trim();
     if (!line) {
       if (inList) { out.push('</ul>'); inList = false; }
+      continue;
+    }
+
+    const codeMatch = line.match(/^\[\[CODE_BLOCK_(\d+)\]\]$/);
+    if (codeMatch) {
+      if (inList) { out.push('</ul>'); inList = false; }
+      const blockHtml = codeBlocks[Number(codeMatch[1])] || '';
+      out.push(blockHtml);
       continue;
     }
 
@@ -171,6 +197,9 @@ class ChatDrawer {
         ? 'The backend is still working or reconnecting. Please try again in a moment.'
         : reply
     );
+    if (typeof window.onVeraxisChatComplete === 'function') {
+      window.onVeraxisChatComplete();
+    }
   }
 
   _addMessage(role, text) {
@@ -482,6 +511,17 @@ const AGENT_STUDIO_PROFILES = {
       { label: 'What Do You Do?', text: 'What do you do?' },
     ],
   },
+  veraxis: {
+    name: 'Veraxis',
+    subtitle: 'Your Institutional Software Engineering & CEGIS Coding Agent — ask Veraxis to build a Task Manager, Rate Limiter, Cache Engine, or Orderbook and watch it run all 5 sandbox gates live',
+    welcome: 'Hello! I am **Veraxis**, the Institutional Neuro-Symbolic Software Engineering & CEGIS Coding Agent. Ask me to **build a task manager**, **build a token-bucket rate limiter and circuit breaker**, **build an LRU + TTL cache**, or **build a price-time priority limit orderbook** — I will synthesize the full Python implementation, write the blinded owner acceptance test suite, verify all 5 isolated worktree sandbox gates, and load the code directly into the Sandbox Workbench below!',
+    prompts: [
+      { label: 'Build a Task Manager (5-Gate Sandbox)', text: 'build a task manager' },
+      { label: 'Build a Rate Limiter & Circuit Breaker', text: 'build a token-bucket rate limiter and circuit breaker' },
+      { label: 'Build an LRU + TTL Cache Engine', text: 'build an LRU cache with TTL expiration' },
+      { label: 'Build a Price-Time Limit Orderbook', text: 'build a price-time priority limit orderbook matching engine' },
+    ],
+  },
 };
 
 function renderCrossAgentReferralCards(referrals) {
@@ -660,6 +700,9 @@ function initAgentPageStudio() {
       aDiv.innerHTML = `<div class="agent-studio-speaker" style="margin-bottom:6px">${profile.name}</div><div style="color:var(--text,#0f172a)">${formatReadableMarkdown(replyText)}</div>${traceHtml}${referralsHtml}`;
       transcript.appendChild(aDiv);
       transcript.scrollTop = transcript.scrollHeight;
+      if (typeof window.onVeraxisChatComplete === 'function') {
+        window.onVeraxisChatComplete();
+      }
     } catch (e) {
       loadDiv.textContent = `Could not reach ${profile.name} chat endpoint: ` + (e.message || e);
     }

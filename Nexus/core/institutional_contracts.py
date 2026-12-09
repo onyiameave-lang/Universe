@@ -37,6 +37,7 @@ EMPIRICAL_DOMAIN_CALIBRATION: Dict[str, float] = {
     "aegis": 0.96,
     "genesis": 0.85,
     "nexus": 0.90,
+    "coding_agent": 0.94,
 }
 
 DOMAIN_TO_AGENT: Dict[str, str] = {
@@ -51,6 +52,7 @@ DOMAIN_TO_AGENT: Dict[str, str] = {
     "governance": "aegis",
     "creation": "genesis",
     "coordination": "nexus",
+    "software_engineering": "coding_agent",
 }
 
 AGENT_DISPLAY_ROLE: Dict[str, str] = {
@@ -63,6 +65,7 @@ AGENT_DISPLAY_ROLE: Dict[str, str] = {
     "aegis": "Independent Constitutional Risk & Ledger Integrity Gate",
     "genesis": "Capability Gap Detection & Autonomous Agent Synthesis",
     "nexus": "Topological DAG Coordinator & Provenance Consensus Engine",
+    "coding_agent": "Veraxis Institutional Neuro-Symbolic Software Engineering & CEGIS Coding Agent",
 }
 
 
