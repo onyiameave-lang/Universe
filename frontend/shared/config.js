@@ -7,9 +7,66 @@
 // ── BASE URL ──────────────────────────────────────────────────────────────────
 const BASE_URL = (() => {
   if (typeof window.UNIVERSE_API_BASE !== 'undefined') return window.UNIVERSE_API_BASE.replace(/\/$/, '');
+  const hostname = window.location.hostname;
+  const port = window.location.port;
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(hostname);
+  // Broker snapshots, Oracle process controls, and the truthful dashboard
+  // contract are owned by the Python API. Select it before the initial page
+  // request so dashboard loads do not race the asynchronous service probe.
+  if (isLocal && ['3000', '5173', '5500', '5501', '8080'].includes(port)) {
+    return 'http://127.0.0.1:8000';
+  }
+  if (isLocal && port === '8000') return window.location.origin.replace(/\/$/, '');
   const stored = localStorage.getItem('universe-api-base');
-  if (stored) return stored.replace(/\/$/, '');
-  return 'http://localhost:8000';
+  if (stored && /^https?:\/\//i.test(stored)) return stored.replace(/\/$/, '');
+  const origin = window.location.origin;
+  if (!origin || origin === 'null' || window.location.protocol === 'file:') {
+    return 'http://localhost:3000';
+  }
+  return origin.replace(/\/$/, '');
+})();
+
+const CONFIG = {
+  API_BASE: BASE_URL,
+};
+window.CONFIG = CONFIG;
+window.API_BASE = BASE_URL;
+
+// Probe only the Python API locally. It owns authenticated broker snapshots,
+// Oracle process controls, and the frontend's authoritative dashboard routes.
+(async function autoProbeLocalBackend() {
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  const candidates = isLocal
+    ? ['http://127.0.0.1:8000', 'http://localhost:8000']
+    : [];
+  if (!isLocal) {
+    try {
+      const res = await fetch(`${window.API_BASE}/health`, { signal: AbortSignal.timeout(2500) });
+      if (res.ok) return;
+    } catch (e) {}
+  }
+  for (const candidate of candidates) {
+    try {
+      const health = await fetch(`${candidate}/health`, { signal: AbortSignal.timeout(1800) });
+      if (!health.ok) continue;
+      // Prefer the Python API locally: it owns the broker snapshots and Oracle
+      // run lifecycle. Health alone is insufficient because the Express gateway
+      // may be alive while these authoritative routes are unavailable.
+      if (candidate.endsWith(':8000')) {
+        const oracle = await fetch(`${candidate}/api/oracle/dashboard?broker=ctrader`, { signal: AbortSignal.timeout(2500) });
+        if (!oracle.ok) continue;
+        const payload = await oracle.json();
+        if (!payload || !payload.brokers || !payload.positions_status) continue;
+      }
+      window.API_BASE = candidate;
+      window.CONFIG.API_BASE = candidate;
+      API.base = candidate;
+      API.agents = `${candidate}/agents`;
+      API.health = `${candidate}/health`;
+      API.ecosystemChat = `${candidate}/ecosystem/chat`;
+      break;
+    } catch (e) {}
+  }
 })();
 
 // ── ENDPOINTS ─────────────────────────────────────────────────────────────────
@@ -36,16 +93,18 @@ const AGENTS = {
   forge:     { id:'forge',     name:'Forge',     role:'Automation Engine',     icon:'⚙️', color:'#64748B', colorRgb:'100,116,139',  page:'forge.html',     desc:'Manages automated workflows, scheduled tasks, and job execution pipelines.',                    tags:['Automation','Workflows','Jobs'],         placeholder:'e.g. "query what workflows are running"' },
   genesis:   { id:'genesis',   name:'Genesis',   role:'Strategy Engine',       icon:'🌱', color:'#14B8A6', colorRgb:'20,184,166',   page:'genesis.html',   desc:'Generates and evolves trading strategies, sets goals, and provides market outlook.',             tags:['Strategy','Goals','Evolution'],          placeholder:'e.g. "query what is the current strategy"' },
   pulse:     { id:'pulse',     name:'Pulse',     role:'Social Sentiment',      icon:'💓', color:'#EC4899', colorRgb:'236,72,153',   page:'pulse.html',     desc:'Tracks social media sentiment across Reddit, Twitter, and financial communities.',               tags:['Sentiment','Social','Reddit'],           placeholder:'e.g. "query what is the social sentiment on Bitcoin"' },
+  veraxis:   { id:'veraxis',   name:'Veraxis',   role:'Coding & Architecture', icon:'🧬', color:'#06B6D4', colorRgb:'6,182,212',    page:'veraxis.html',   desc:'Institutional neuro-symbolic software engineering, AST call-graph intelligence, CEGIS self-healing debugging, and 5-gate sandbox verification.', tags:['CEGIS','AST Graph','Architecture','Verification'], placeholder:'Ask Veraxis to analyze code graphs, synthesize architectures, or run CEGIS verified patches…' },
+  coding_agent: { id:'coding_agent', name:'Veraxis', role:'Coding & Architecture', icon:'🧬', color:'#06B6D4', colorRgb:'6,182,212', page:'veraxis.html', desc:'Institutional neuro-symbolic software engineering, AST call-graph intelligence, CEGIS self-healing debugging, and 5-gate sandbox verification.', tags:['CEGIS','AST Graph','Architecture','Verification'], placeholder:'Ask Veraxis to analyze code graphs, synthesize architectures, or run CEGIS verified patches…' },
   phantom:   { id:'phantom',   name:'Phantom',   role:'Stealth Agent',         icon:'👻', color:'#6B7280', colorRgb:'107,114,128',  page:'index.html',     desc:'Stealth operations agent.',                                                                       tags:['Stealth'],                               placeholder:'e.g. "query phantom status"' },
 };
 
-const AGENT_ORDER = ['nexus','oracle','atlas','chronicle','aegis','sentinel','forge','genesis','pulse'];
+const AGENT_ORDER = ['nexus','oracle','atlas','chronicle','aegis','sentinel','forge','genesis','veraxis','pulse'];
 
 // ── REFRESH INTERVALS ─────────────────────────────────────────────────────────
 const REFRESH_INTERVALS = {
   oracle:30000, sentinel:45000, pulse:45000,
   atlas:60000, chronicle:60000, nexus:30000,
-  aegis:60000, forge:60000, genesis:60000,
+  aegis:60000, forge:60000, genesis:60000, veraxis:45000, coding_agent:45000,
 };
 
 // ── CHART DEFAULTS ────────────────────────────────────────────────────────────
