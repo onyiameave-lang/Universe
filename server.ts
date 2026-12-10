@@ -873,6 +873,25 @@ async function handleAgentChat(
     }
   }
 
+  if (id === "veraxis" || id === "coding_agent") {
+    const vxRes = await runNexusCoordinationBridge({
+      action: "veraxis_action",
+      capability: "coding_agent.chat",
+      params: { query: userMessage },
+    });
+    if (vxRes && (vxRes.human_section || vxRes.summary)) {
+      const cleanReply = stripAsterisks(vxRes.human_section || vxRes.summary);
+      appendChatHistoryLog(id, userMessage, mode, cleanReply, vxRes);
+      return {
+        reply: cleanReply,
+        dossier: vxRes,
+        trace: vxRes,
+        referrals: [],
+        llm_layer: llmStatus,
+      };
+    }
+  }
+
   // Agent chat must be grounded in the same Python coordination/data path as
   // the dashboards. The legacy TypeScript fallback embeds example metrics and
   // canned trading claims, so it is never presented as a live agent answer.

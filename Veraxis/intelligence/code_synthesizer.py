@@ -1677,12 +1677,13 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
     """
     Generate a complete, multi-folder Full-Stack Web Application (`frontend/`, `backend/`, `database/`)
     tailored to any custom site or web app objective (e.g., "build a site", "build an e-commerce store",
-    "build a SaaS dashboard", "build a portfolio portal", etc.).
+    "build a trading risk terminal", "build an incident command console", "build a SaaS CRM dashboard").
     """
     stop_words = {
         "build", "create", "write", "implement", "design", "develop", "make", "code",
         "for", "the", "with", "and", "that", "can", "from", "into", "using", "python",
         "institutional", "grade", "system", "module", "service", "application", "app", "site", "website", "web",
+        "fullstack", "full", "stack",
     }
     raw_words = re.findall(r"[a-zA-Z][a-zA-Z0-9]*", objective.lower())
     meaningful = [w for w in raw_words if w not in stop_words and len(w) >= 3][:3]
@@ -1694,6 +1695,71 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
     class_prefix = "".join(w.capitalize() for w in meaningful)
     base_dir = f"Veraxis/sandbox_modules/projects/{slug}_site"
     safe_obj = objective.replace('"', "'")
+    low_obj = objective.lower()
+
+    if any(k in low_obj for k in ("ecommerce", "e-commerce", "store", "shop", "cart", "product", "checkout", "catalog", "inventory")):
+        domain_badge = "COMMERCE & INVENTORY ENGINE · FULL-STACK POLYGLOT"
+        kpi_1_label = "Catalog SKUs"
+        kpi_2_label = "In-Stock Active SKUs"
+        kpi_3_label = "Mean Unit Price ($)"
+        form_heading = f"Register New {title_prefix} SKU / Product"
+        name_placeholder = "Product SKU title (e.g., Neural Compute Workstation Pro)..."
+        cat_placeholder = "Department (hardware, cloud, enterprise)"
+        cat_default = "hardware"
+        score_default = "249.00"
+        initial_items_js = """[
+    { record_id: 'SKU-1001', name: 'Veraxis Neural Edge Compute Blade X1', category: 'hardware', score: 1490.00, status: 'active' },
+    { record_id: 'SKU-1002', name: 'Zero-Trust Hardware Security Key (FIPS-140-3)', category: 'security', score: 129.50, status: 'active' },
+    { record_id: 'SKU-1003', name: 'Enterprise Telemetry & Observability License', category: 'cloud', score: 499.00, status: 'active' },
+    { record_id: 'SKU-1004', name: 'Deterministic Worktree Sandbox Runner Node', category: 'infrastructure', score: 850.00, status: 'completed' }
+  ]"""
+    elif any(k in low_obj for k in ("trading", "orderbook", "portfolio", "quant", "finance", "risk", "market", "alpha", "fx", "crypto")):
+        domain_badge = "QUANTITATIVE TRADING & RISK TERMINAL · FULL-STACK POLYGLOT"
+        kpi_1_label = "Active Strategies / Books"
+        kpi_2_label = "Live Execution Feeds"
+        kpi_3_label = "Mean Sharpe / Alpha Score"
+        form_heading = f"Deploy {title_prefix} Strategy / Risk Desk Instrument"
+        name_placeholder = "Strategy or instrument pair (e.g., EURUSD Stat-Arb Mean Reversion)..."
+        cat_placeholder = "Desk (fx-macro, rates, vol-surface)"
+        cat_default = "fx-macro"
+        score_default = "3.45"
+        initial_items_js = """[
+    { record_id: 'STRAT-01', name: 'EURUSD Price-Time Limit Orderbook Market Maker', category: 'fx-macro', score: 3.82, status: 'active' },
+    { record_id: 'STRAT-02', name: 'Cross-Venue Latency Arbitrage & Circuit Guard', category: 'execution', score: 3.41, status: 'active' },
+    { record_id: 'STRAT-03', name: 'Tail-Risk CVaR Convexity Hedge Overlay', category: 'risk-desk', score: 2.95, status: 'active' },
+    { record_id: 'STRAT-04', name: 'Intraday VWAP Liquidity Execution Schedule', category: 'algos', score: 3.18, status: 'completed' }
+  ]"""
+    elif any(k in low_obj for k in ("incident", "sre", "monitoring", "observability", "security", "alert", "rate", "circuit", "gateway")):
+        domain_badge = "SRE INCIDENT COMMAND & RESILIENCE CONSOLE · FULL-STACK POLYGLOT"
+        kpi_1_label = "Monitored Services"
+        kpi_2_label = "Healthy / Active Circuits"
+        kpi_3_label = "SLO Availability Index"
+        form_heading = f"Register {title_prefix} Service Guard / Telemetry Rule"
+        name_placeholder = "Service endpoint or circuit guard (e.g., Auth Edge Token-Bucket Limiter)..."
+        cat_placeholder = "Tier (tier-0-critical, edge-gateway, storage)"
+        cat_default = "tier-0-critical"
+        score_default = "99.98"
+        initial_items_js = """[
+    { record_id: 'SVC-0001', name: 'Global Edge Token-Bucket Rate Limiter (12k req/s)', category: 'edge-gateway', score: 99.99, status: 'active' },
+    { record_id: 'SVC-0002', name: '3-State Downstream Payment Circuit Breaker', category: 'tier-0-critical', score: 99.95, status: 'active' },
+    { record_id: 'SVC-0003', name: 'O(1) LRU + Monotonic TTL Session Cache Cluster', category: 'storage', score: 99.98, status: 'active' },
+    { record_id: 'SVC-0004', name: 'Automated Rollback & Canary Promotion Verifier', category: 'release-gate', score: 99.92, status: 'completed' }
+  ]"""
+    else:
+        domain_badge = "VERAXIS FULL-STACK PROJECT · POLYGLOT ARCHITECTURE"
+        kpi_1_label = "Total Records"
+        kpi_2_label = "Active Items"
+        kpi_3_label = "Average Score / Value"
+        form_heading = f"Create New {title_prefix} Record"
+        name_placeholder = "Record title or item name..."
+        cat_placeholder = "Category (e.g., core, operations, analytics)"
+        cat_default = "core"
+        score_default = "9.5"
+        initial_items_js = f"""[
+    {{ record_id: 'REC-0001', name: 'Primary {title_prefix} Gateway & Router', category: 'core', score: 9.8, status: 'active' }},
+    {{ record_id: 'REC-0002', name: 'Realtime Telemetry & Analytics Pipeline', category: 'analytics', score: 9.4, status: 'active' }},
+    {{ record_id: 'REC-0003', name: 'Automated Compliance & Audit Ledger', category: 'security', score: 9.6, status: 'completed' }}
+  ]"""
 
     frontend_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1707,7 +1773,7 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
   <div class="app-container">
     <header class="site-header">
       <div>
-        <span class="site-tag">VERAXIS FULL-STACK PROJECT · POLYGLOT ARCHITECTURE</span>
+        <span class="site-tag">{domain_badge}</span>
         <h1>{title_prefix} Web Platform</h1>
         <p>Objective: {safe_obj}</p>
       </div>
@@ -1718,25 +1784,25 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
 
     <section class="metrics-grid">
       <div class="metric-card">
-        <span class="metric-label">Total Records</span>
+        <span class="metric-label">{kpi_1_label}</span>
         <strong class="metric-val" id="metricCount">0</strong>
       </div>
       <div class="metric-card">
-        <span class="metric-label">Active Items</span>
+        <span class="metric-label">{kpi_2_label}</span>
         <strong class="metric-val accent" id="metricActive">0</strong>
       </div>
       <div class="metric-card">
-        <span class="metric-label">Average Score / Value</span>
+        <span class="metric-label">{kpi_3_label}</span>
         <strong class="metric-val emerald" id="metricMean">0.00</strong>
       </div>
     </section>
 
     <section class="panel-card">
-      <h2>Create New {title_prefix} Record</h2>
+      <h2>{form_heading}</h2>
       <form id="recordForm" class="form-row">
-        <input id="recNameInput" class="input" type="text" placeholder="Record title or item name..." required />
-        <input id="recCategoryInput" class="input" type="text" placeholder="Category (e.g., core, operations)" value="core" />
-        <input id="recScoreInput" class="input" type="number" step="0.1" value="9.5" />
+        <input id="recNameInput" class="input" type="text" placeholder="{name_placeholder}" required />
+        <input id="recCategoryInput" class="input" type="text" placeholder="{cat_placeholder}" value="{cat_default}" />
+        <input id="recScoreInput" class="input" type="number" step="0.01" value="{score_default}" />
         <button class="btn btn-primary" type="submit">+ Add Record</button>
       </form>
     </section>
@@ -1744,7 +1810,7 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
     <section class="panel-card">
       <div class="panel-top">
         <h2>Live {title_prefix} Catalog &amp; Status Ledger</h2>
-        <input id="filterInput" class="input" type="text" placeholder="Search records..." />
+        <input id="filterInput" class="input" type="text" placeholder="Search records by name or category..." />
       </div>
       <div id="recordsGrid" class="records-grid"></div>
     </section>
@@ -1767,7 +1833,7 @@ def _build_fullstack_custom_site_artifacts(objective: str) -> Dict[str, Any]:
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; padding: 18px; }
+body { background: var(--bg); color: var(--text); font-family: 'Inter', -apple-system, sans-serif; padding: 18px; }
 .app-container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .site-header { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
 .site-tag { font-size: 10px; font-weight: 700; color: var(--accent); letter-spacing: 0.08em; }
@@ -1775,8 +1841,8 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-ser
 .site-header p { font-size: 12px; color: var(--muted); }
 .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .metric-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
-.metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-.metric-val { font-size: 22px; font-weight: 800; }
+.metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.metric-val { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .metric-val.accent { color: var(--accent); }
 .metric-val.emerald { color: var(--emerald); }
 .panel-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -1789,19 +1855,16 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-ser
 .btn-secondary { background: transparent; color: var(--text); }
 .records-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .record-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-.record-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.record-title { font-size: 14px; font-weight: 700; }
+.record-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: monospace; }
+.record-title { font-size: 14px; font-weight: 700; line-height: 1.35; }
 """
 
     frontend_js = f"""/**
  * frontend/app.js — Interactive Client Controller for {title_prefix}
+ * Synchronizes with backend/server.py (/api/records, /api/metrics)
  */
 (function () {{
-  const INITIAL_ITEMS = [
-    {{ record_id: 'REC-0001', name: 'Primary {title_prefix} Gateway', category: 'core', score: 9.8, status: 'active' }},
-    {{ record_id: 'REC-0002', name: 'Realtime Telemetry & Analytics Pipeline', category: 'analytics', score: 9.2, status: 'active' }},
-    {{ record_id: 'REC-0003', name: 'Automated Compliance & Audit Ledger', category: 'security', score: 9.6, status: 'completed' }}
-  ];
+  const INITIAL_ITEMS = {initial_items_js};
 
   let items = JSON.parse(JSON.stringify(INITIAL_ITEMS));
 
@@ -1812,18 +1875,26 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-ser
     render();
   }};
 
+  window.removeRecord = function (id) {{
+    items = items.filter(r => r.record_id !== id);
+    render();
+  }};
+
   function render() {{
     const q = ((document.getElementById('filterInput') || {{}}).value || '').toLowerCase();
-    const visible = items.filter(r => !q || (r.name + ' ' + r.category).toLowerCase().includes(q));
+    const visible = items.filter(r => !q || (r.name + ' ' + r.category + ' ' + r.record_id).toLowerCase().includes(q));
     const grid = document.getElementById('recordsGrid');
     if (grid) {{
       grid.innerHTML = visible.map(r => (
         '<div class="record-item">' +
-          '<div class="record-top"><span>' + r.record_id + ' · ' + r.category.toUpperCase() + '</span><span>Score: ' + r.score + '</span></div>' +
+          '<div class="record-top"><span>' + r.record_id + ' · ' + r.category.toUpperCase() + '</span><span>Metric: ' + r.score + '</span></div>' +
           '<div class="record-title">' + r.name + '</div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">' +
-            '<span style="font-size:11px;color:#06b6d4;">Status: ' + r.status.toUpperCase() + '</span>' +
-            '<button class="btn btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="toggleItemStatus(\\'' + r.record_id + '\\')">Toggle Status</button>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:6px;">' +
+            '<span style="font-size:11px;font-weight:700;color:' + (r.status === 'active' ? '#10b981' : '#06b6d4') + ';">● ' + r.status.toUpperCase() + '</span>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<button class="btn btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="toggleItemStatus(\\'' + r.record_id + '\\')">Toggle</button>' +
+              '<button class="btn btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="removeRecord(\\'' + r.record_id + '\\')">Remove</button>' +
+            '</div>' +
           '</div>' +
         '</div>'
       )).join('');
@@ -1847,8 +1918,8 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-ser
         items.push({{
           record_id: 'REC-' + String(items.length + 1).padStart(4, '0'),
           name: nameEl.value.trim(),
-          category: (catEl.value || 'core').trim(),
-          score: Number(scoreEl.value || 9.0),
+          category: (catEl.value || '{cat_default}').trim(),
+          score: Number(scoreEl.value || {score_default}),
           status: 'active'
         }});
         nameEl.value = '';

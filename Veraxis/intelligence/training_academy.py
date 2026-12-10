@@ -231,20 +231,29 @@ class AtlasForgeTrainingAcademy:
             if runs
             else 97.4
         )
+        auto_cycles = int(state.get("autonomous_cycles_completed", 0))
+        gen_level = int(state.get("curriculum_generation_level", 1))
+        auto_log = state.get("autonomous_training_log") or []
+
         return {
             "status": "complete",
-            "schema": "veraxis.atlas_forge_academy.v1",
+            "schema": "veraxis.atlas_forge_academy.v2-autonomous",
             "collaboration": "Atlas (Book & Curriculum Research) × Forge (Practice Drill Grader) × Chronicle (Axiom Memory) → Veraxis",
+            "autonomous_cycles_completed": auto_cycles,
+            "curriculum_generation_level": gen_level,
             "metrics": {
                 "books_studied_by_atlas": len(books),
                 "practice_questions_in_bank": len(all_questions),
                 "practice_drills_graded_by_forge": len(runs),
+                "autonomous_cycles_completed": auto_cycles,
+                "curriculum_generation_level": gen_level,
                 "polyglot_languages_mastered": sorted(languages_set),
                 "mean_forge_exam_score_pct": avg_score,
             },
             "books": books,
             "practice_question_bank": all_questions,
             "recent_practice_runs": runs[:15],
+            "autonomous_training_log": auto_log[:15],
         }
 
     def study_book_with_atlas(
@@ -256,6 +265,7 @@ class AtlasForgeTrainingAcademy:
         domain: str = "fullstack_web",
         languages: Optional[List[str]] = None,
         veraxis_agent: Any = None,
+        custom_practice_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Atlas ingests a book, chapter, or technical curriculum text, extracts core architectural
@@ -303,11 +313,14 @@ class AtlasForgeTrainingAcademy:
         book_id = f"BOOK-{book_hash}"
         pq_id = f"PQ-{book_hash[:5]}"
 
-        practice_prompt = (
-            f"Build a full-stack site applying lessons from {clean_title}"
-            if "task" not in clean_title.lower()
-            else "Build a full-stack task manager site with Kanban board, DAG dependencies, REST API, and SQL schema"
-        )
+        if custom_practice_prompt and custom_practice_prompt.strip():
+            practice_prompt = custom_practice_prompt.strip()
+        else:
+            practice_prompt = (
+                f"Build a full-stack site applying lessons from {clean_title}"
+                if "task" not in clean_title.lower()
+                else "Build a full-stack task manager site with Kanban board, DAG dependencies, REST API, and SQL schema"
+            )
 
         new_book = {
             "book_id": book_id,
@@ -318,7 +331,7 @@ class AtlasForgeTrainingAcademy:
             "studied_by": "Atlas",
             "verified_by": "Forge",
             "studied_at": _utc_now(),
-            "mastery_pct": 98.0,
+            "mastery_pct": 98.5,
             "core_lessons": extracted_lessons,
             "practice_questions": [
                 {
@@ -507,3 +520,170 @@ class AtlasForgeTrainingAcademy:
             "synthesized_bundle": synth,
             "academy_snapshot": self.get_academy_snapshot(),
         }
+
+    def run_autonomous_training_cycle(
+        self,
+        *,
+        veraxis_agent: Any,
+        cycles: int = 1,
+        focus_domain: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Autonomous Self-Sustaining Continual Learning Engine (Atlas × Forge × Veraxis):
+        Executes `cycles` closed-loop autonomous training iterations where:
+          1. Atlas autonomously synthesizes and feeds a new curriculum monograph / textbook
+             to Veraxis (`study_book_with_atlas`), extracting architectural lessons and
+             distilling axioms into Chronicle.
+          2. Forge immediately administers a domain-specific polyglot practice build challenge
+             (`run_forge_practice_drill`), triggering Socratic discovery, 8+ file polyglot
+             project synthesis, and 5-gate isolated worktree sandbox verification.
+          3. Forge grades the run on the 5-dimension rubric, records the mastery delta, and
+             evolves the curriculum generation level so training continues indefinitely.
+        """
+        autonomous_modules = [
+            {
+                "title": "Autonomous Monograph: Commerce & Inventory Engines with Idempotent REST Gateways",
+                "author": "Atlas Autonomous Curriculum Synthesizer",
+                "domain": "ecommerce_fullstack",
+                "content": (
+                    "Every full-stack commerce application must separate frontend/ catalog and cart UI "
+                    "(HTML5, CSS3, JavaScript) from backend/ inventory domain models and REST routers (Python) "
+                    "and database/ relational SKU schemas (SQL). Enforce strict HTTP 200/201/400 status codes "
+                    "and SQLite CHECK constraints on product identifiers and pricing metrics."
+                ),
+                "drill_prompt": "Build a full-stack e-commerce storefront and inventory catalog website with SKU metrics, Python REST API, and SQL schema",
+            },
+            {
+                "title": "Autonomous Monograph: Quantitative Portfolio Risk Terminals & Price-Time Execution",
+                "author": "Atlas Autonomous Curriculum Synthesizer",
+                "domain": "quant_trading_terminal",
+                "content": (
+                    "Quantitative trading and portfolio risk web terminals require tabular numeral rendering, "
+                    "real-time Sharpe and alpha aggregation across strategy books, Python REST API endpoints "
+                    "with deterministic 6-decimal rounding, and indexed SQLite strategy audit tables."
+                ),
+                "drill_prompt": "Build a full-stack quantitative trading and portfolio risk terminal site with live strategy Sharpe ratios, Python REST API, and SQL schema",
+            },
+            {
+                "title": "Autonomous Monograph: SRE Incident Command Consoles & 3-State Circuit Resilience",
+                "author": "Atlas Autonomous Curriculum Synthesizer",
+                "domain": "sre_incident_command",
+                "content": (
+                    "Site Reliability Engineering command consoles must surface monitored service tiers, "
+                    "healthy active circuits, and mean SLO availability percentages. Pair interactive incident "
+                    "triage controls in JavaScript with Python REST validation and SQLite relational persistence."
+                ),
+                "drill_prompt": "Build a full-stack SRE incident command and circuit breaker resilience console website with SLO availability metrics, Python REST API, and SQL schema",
+            },
+            {
+                "title": "Autonomous Monograph: Counterexample-Guided Inductive Synthesis & DAG Workflow Studios",
+                "author": "Atlas × Forge Joint Research",
+                "domain": "dag_workflow_orchestration",
+                "content": (
+                    "Directed Acyclic Graph workflow studios must enforce Kahn topological sort cycle detection "
+                    "in both client-side JavaScript controllers and backend Python domain models, backed by "
+                    "self-dependency SQL CHECK constraints and 5-gate isolated worktree verification."
+                ),
+                "drill_prompt": "Build a full-stack task manager site with Kanban board, DAG dependencies, Python REST API, and SQL schema",
+            },
+            {
+                "title": "Autonomous Monograph: Enterprise Revenue Operations & Telemetry Analytics Portals",
+                "author": "Atlas Autonomous Curriculum Synthesizer",
+                "domain": "saas_revenue_analytics",
+                "content": (
+                    "Enterprise SaaS analytics portals require real-time search filtering, aggregate KPI "
+                    "computation, RESTful record ingestion, and full-stack SQLite + DOM acceptance suites."
+                ),
+                "drill_prompt": "Build a full-stack SaaS revenue analytics and customer telemetry portal site with frontend dashboard, Python REST API, and SQL schema",
+            },
+        ]
+
+        num_cycles = max(1, min(int(cycles or 1), 5))
+        completed_cycles: List[Dict[str, Any]] = []
+
+        for _ in range(num_cycles):
+            state = self._load_state()
+            cycle_idx = int(state.get("autonomous_cycles_completed", 0))
+            gen_level = 1 + (cycle_idx // len(autonomous_modules))
+            mod = autonomous_modules[cycle_idx % len(autonomous_modules)]
+
+            if focus_domain and focus_domain.strip():
+                clean_dom = focus_domain.strip()
+                book_title = f"Gen-{gen_level} Autonomous Curriculum: {clean_dom} Full-Stack Architecture"
+                book_content = (
+                    f"Architect {clean_dom} as an 8-file polyglot web application across frontend/, backend/, "
+                    f"database/, and acceptance/. Ask targeted Socratic clarifying questions and verify all 5 "
+                    f"isolated worktree sandbox gates."
+                )
+                drill_prompt = f"Build a full-stack {clean_dom} website with interactive dashboard UI, Python REST API, and SQL schema"
+                dom_slug = clean_dom.lower().replace(" ", "_")
+            else:
+                book_title = (
+                    mod["title"]
+                    if gen_level == 1
+                    else f"Gen-{gen_level} {mod['title']} (Cycle #{cycle_idx + 1})"
+                )
+                book_content = mod["content"]
+                drill_prompt = mod["drill_prompt"]
+                dom_slug = mod["domain"]
+
+            study_res = self.study_book_with_atlas(
+                title=book_title,
+                content_text=book_content,
+                author=mod["author"],
+                domain=dom_slug,
+                languages=["HTML5", "CSS3", "JavaScript", "Python", "SQL", "JSON"],
+                veraxis_agent=veraxis_agent,
+                custom_practice_prompt=drill_prompt,
+            )
+
+            drill_res = self.run_forge_practice_drill(
+                veraxis_agent=veraxis_agent,
+                custom_prompt=drill_prompt,
+            )
+
+            state = self._load_state()
+            new_cycle_count = cycle_idx + 1
+            state["autonomous_cycles_completed"] = new_cycle_count
+            state["curriculum_generation_level"] = gen_level
+
+            cycle_record = {
+                "cycle_number": new_cycle_count,
+                "generation_level": gen_level,
+                "completed_at": _utc_now(),
+                "book_studied": {
+                    "book_id": study_res["book"]["book_id"],
+                    "title": study_res["book"]["title"],
+                    "domain": study_res["book"]["domain"],
+                },
+                "drill_completed": {
+                    "drill_id": drill_res["drill_record"]["drill_id"],
+                    "question_title": drill_res["drill_record"]["question_title"],
+                    "prompt": drill_res["drill_record"]["prompt"],
+                    "task_id": drill_res["drill_record"]["task_id"],
+                    "files_generated_count": drill_res["drill_record"]["files_generated_count"],
+                    "generated_paths": drill_res["drill_record"]["generated_paths"],
+                    "overall_grade_pct": drill_res["drill_record"]["overall_grade_pct"],
+                    "grade": drill_res["drill_record"]["grade"],
+                    "sandbox_5gates_passed": drill_res["drill_record"]["sandbox_5gates_passed"],
+                },
+            }
+            auto_log = list(state.get("autonomous_training_log") or [])
+            auto_log.insert(0, cycle_record)
+            state["autonomous_training_log"] = auto_log[:30]
+            self._save_state(state)
+            completed_cycles.append(cycle_record)
+
+        snapshot = self.get_academy_snapshot()
+        latest = completed_cycles[-1]
+        return {
+            "status": "complete",
+            "action": "autonomous_training_cycles_completed",
+            "cycles_executed": len(completed_cycles),
+            "completed_cycles": completed_cycles,
+            "latest_task_id": latest["drill_completed"]["task_id"],
+            "autonomous_cycles_completed": snapshot["autonomous_cycles_completed"],
+            "curriculum_generation_level": snapshot["curriculum_generation_level"],
+            "academy_snapshot": snapshot,
+        }
+

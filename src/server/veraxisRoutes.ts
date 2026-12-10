@@ -139,4 +139,12 @@ export function registerVeraxisRoutes(app: Express, bridge: VeraxisBridge): void
   app.post("/api/coding-agent/academy/practice-drill", async (req: Request, res: Response) => {
     await forwardVeraxisAction(res, bridge, "coding_agent.academy.practice_drill", req.body || {});
   });
+
+  app.post("/api/coding-agent/academy/auto-cycle", async (req: Request, res: Response) => {
+    await forwardVeraxisAction(res, bridge, "coding_agent.academy.auto_cycle", req.body || {});
+  });
+
+  app.post("/api/coding-agent/chat", async (req: Request, res: Response) => {
+    await forwardVeraxisAction(res, bridge, "coding_agent.chat", req.body || {});
+  });
 }

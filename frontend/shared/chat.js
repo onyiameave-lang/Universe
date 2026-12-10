@@ -63,6 +63,31 @@ function formatReadableMarkdown(raw) {
       continue;
     }
 
+    // Render Codex / AI Studio [[FILE:short_path|full_path|lang|lines|role]] tokens as clickable IDE File Link Cards
+    const fileTokenMatch = line.match(/^\[\[FILE:([^\]]+)\]\]$/);
+    if (fileTokenMatch) {
+      if (inList) { out.push('</ul>'); inList = false; }
+      const parts = fileTokenMatch[1].split('|');
+      const shortP = parts[0] || parts[1] || 'file';
+      const fullP = parts[1] || parts[0] || 'file';
+      const langTag = parts[2] || 'Code';
+      const lineCnt = parts[3] || '0';
+      const roleDesc = parts[4] || '';
+      const clickHandler = `if(typeof window.openFileInIde==='function'){window.openFileInIde('${fullP}',true);return false;}`;
+      out.push(
+        `<a href="veraxis.html?open_file=${encodeURIComponent(fullP)}" onclick="${clickHandler}" ` +
+        `style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:5px 0;padding:7px 11px;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(6,182,212,0.35);text-decoration:none;color:#f8fafc;font-family:'JetBrains Mono',monospace;font-size:11.5px;">` +
+          `<span style="display:flex;align-items:center;gap:8px;min-width:0;">` +
+            `<span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:4px;background:rgba(6,182,212,0.16);color:#22d3ee;">${langTag}</span>` +
+            `<strong style="color:#f8fafc;">${shortP}</strong>` +
+            (roleDesc ? `<span style="color:#94a3b8;font-size:10.5px;font-family:Inter,sans-serif;">— ${roleDesc}</span>` : '') +
+          `</span>` +
+          `<span style="color:#22d3ee;font-size:10.5px;font-weight:700;white-space:nowrap;">${lineCnt} lines · Open in IDE →</span>` +
+        `</a>`
+      );
+      continue;
+    }
+
     // Inline formatting: links and code
     line = line
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:var(--agent-color,#0ea5e9);text-decoration:underline">$1</a>')
