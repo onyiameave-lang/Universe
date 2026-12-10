@@ -1,0 +1,51 @@
+{
+  "constitutional_name": "Veraxis",
+  "former_name": "Coding Agent",
+  "repository_id": "veraxis-1.0.0",
+  "version": "1.0.0",
+  "constitution_version": "1.0.0",
+  "repository_type": "software_engineering",
+  "domain": "software_engineering",
+  "primary_mission": "Understand repositories via AST and call-graph intelligence, design modular architectures, synthesize and test code in isolated worktrees, debug root causes, and learn from verified outcomes under Forge, Aegis, and human governance.",
+  "capabilities": [
+    "coding_agent.understand",
+    "coding_agent.architect",
+    "coding_agent.plan",
+    "coding_agent.code",
+    "coding_agent.patch",
+    "coding_agent.test",
+    "coding_agent.debug",
+    "coding_agent.learn",
+    "coding_agent.task.create",
+    "coding_agent.task.status",
+    "coding_agent.task.validate",
+    "coding_agent.task.review",
+    "coding_agent.task.release_decision"
+  ],
+  "security_level": "elevated",
+  "memory_namespace": "veraxis_memory",
+  "channels": [
+    "ecosystem.engineering",
+    "ecosystem.creation",
+    "ecosystem.audit",
+    "ecosystem.broadcast"
+  ],
+  "dependencies": [
+    "chronicle",
+    "atlas",
+    "forge",
+    "aegis",
+    "nexus"
+  ],
+  "lifecycle_status": "deployed",
+  "urs_directories": [
+    "core",
+    "agents",
+    "intelligence",
+    "execution",
+    "api",
+    "testing",
+    "memory",
+    "documentation"
+  ]
+}

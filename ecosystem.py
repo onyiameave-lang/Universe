@@ -29,6 +29,7 @@ REPO_MAP = {
     "atlas": ("Atlas", "agents/research_agent.py", "AtlasAgent"),
     "forge": ("Forge", "agents/training_agent.py", "ForgeAgent"),
     "genesis": ("Genesis", "agents/creator_agent.py", "GenesisAgent"),
+    "coding_agent": ("Veraxis", "agents/coding_agent.py", "Veraxis"),
     "aegis": ("Aegis", "agents/auditor_agent.py", "AegisAgent")
 }
 
@@ -64,8 +65,14 @@ def _load(folder, rel, cls, **kw):
     if not path.exists():
         return None
     r = ROOT / folder
-    if str(r) not in sys.path:
-        sys.path.insert(0, str(r))
+    # Every agent repository uses generic package names such as `core` and
+    # `agents`. API routers may have inserted a repository path earlier, so
+    # membership alone does not mean it is the active import root. Re-prioritize
+    # the requested repo before importing its modules after conflicts are purged.
+    repo_root = str(r)
+    while repo_root in sys.path:
+        sys.path.remove(repo_root)
+    sys.path.insert(0, repo_root)
     try:
         spec = importlib.util.spec_from_file_location(f"{folder}_{cls}", path)
         if spec is None or spec.loader is None:
@@ -84,7 +91,7 @@ def main():
     print("  AI ECOSYSTEM - booting the civilization")
     print("=" * 64)
 
-    BOOT_ORDER = ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "genesis", "oracle"]
+    BOOT_ORDER = ["chronicle", "atlas", "nexus", "aegis", "sentinel", "pulse", "forge", "coding_agent", "genesis", "oracle"]
     agents = {}
     chronicle = None
 
@@ -103,6 +110,15 @@ def main():
                 chronicle = inst # Set for subsequent agents
             elif name == "atlas":
                 inst = C(chronicle_client=chronicle)
+            elif name == "oracle":
+                inst = C(
+                    chronicle_client=chronicle,
+                    atlas_client=agents.get("atlas"),
+                    forge_client=agents.get("forge"),
+                )
+            elif name == "coding_agent":
+                inst = C(chronicle_client=chronicle, atlas_client=agents.get("atlas"),
+                         forge_client=agents.get("forge"), aegis_client=agents.get("aegis"))
             else:
                 # Generic case for most agents
                 try:
